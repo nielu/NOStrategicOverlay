@@ -57,7 +57,7 @@ namespace NOStrategicOverlay
                 "Size of tags and cards", new AcceptableValueRange<float>(0.5f, 3f)));
 
             AdvisorEnabled = Config.Bind("Advisor", "Enabled", true,
-                "Show a commander's plan, only when you are the host; it gives no orders");
+                "Run the commander and its task board when you are the host; it gives no orders");
             AdvisorTickSeconds = Config.Bind("Advisor", "TickSeconds", 45f, new ConfigDescription(
                 "Seconds between plans", new AcceptableValueRange<float>(AdvisorSchedule.MinimumTick, 600f)));
 
@@ -89,6 +89,16 @@ namespace NOStrategicOverlay
             catch (System.Exception e)
             {
                 Log.LogWarning("The game's base popup stays: " + e.Message);
+            }
+
+            // Likewise: without it only the host sees tasks.
+            try
+            {
+                BoardServer.Register();
+            }
+            catch (System.Exception e)
+            {
+                Log.LogWarning("Clients get no tasks: " + e.Message);
             }
 
             SceneManager.sceneLoaded += (scene, mode) =>

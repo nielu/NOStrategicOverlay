@@ -1,34 +1,64 @@
 using System.Collections.Generic;
 using NOStrategicOverlay.Core;
+using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
 namespace NOStrategicOverlay
 {
+    /// <summary>One side's board as the OBJ tab shows it.</summary>
+    internal class ShownBoard
+    {
+        /// <summary>The side's name and a space, or "" for the player's only board.</summary>
+        public string Title;
+        public BoardView View;
+        public bool Claimable;
+    }
+
     /// <summary>
-    /// The advisor's plan in the OBJ tab, collapsible, above Logistics: for each shown side its stance and
-    /// operations. Click one to mark its target.
+    /// The task board in the OBJ tab, collapsible, above Logistics: for each shown side its stance and tasks,
+    /// from the commander on the host and from the host on a client. Click a task to mark its target, its box
+    /// to claim it or give it up.
     /// </summary>
     internal class CommandSection
     {
         private const int Sides = 2;
+        private const int MaxRows = 8;
         private const float RefreshSeconds = 2f;
+
+        private class TaskRow
+        {
+            public LogisticsSection.Row Row;
+            public TMP_Text Box;
+            public Button Claim;
+            public TaskView Task;
+        }
 
         private class Block
         {
             public LogisticsSection.Row Stance;
-            public readonly List<LogisticsSection.Row> Operations = new List<LogisticsSection.Row>();
+            public readonly List<TaskRow> Tasks = new List<TaskRow>();
+            public LogisticsSection.Row More;
         }
 
+        private readonly AdvisorHost advisor;
+        private readonly BoardLink link;
         private RectTransform root;
         private LogisticsSection.Row header;
         private readonly List<Block> blocks = new List<Block>();
         private bool collapsed;
         private float nextRefresh;
         private int shownVersion;
+        private BoardView shownView;
+
+        public CommandSection(AdvisorHost advisor, BoardLink link)
+        {
+            this.advisor = advisor;
+            this.link = link;
+        }
 
         /// <summary>Call every frame, after the logistics section.</summary>
-        public void Update(float now, AdvisorHost advisor, RectTransform logistics)
+        public void Update(float now, RectTransform logistics)
         {
             var list = SceneSingleton<ObjectiveInfoList>.i;
             if (list == null || !Plugin.ObjectiveTab.Value || !LogisticsSection.Open(list))
@@ -38,11 +68,12 @@ namespace NOStrategicOverlay
                 nextRefresh = 0f;
                 return;
             }
-            if (now >= nextRefresh || shownVersion != advisor.Version)
+            if (now >= nextRefresh || shownVersion != advisor.Version || shownView != link.View)
             {
                 nextRefresh = now + RefreshSeconds;
                 shownVersion = advisor.Version;
-                Refresh(list, advisor);
+                shownView = link.View;
+                Refresh(list);
             }
             // The logistics section moves itself to the end whenever it refreshes.
             if (root != null && logistics != null && logistics.parent == root.parent
@@ -50,10 +81,19 @@ namespace NOStrategicOverlay
                 root.SetSiblingIndex(logistics.GetSiblingIndex());
         }
 
-        private void Refresh(ObjectiveInfoList list, AdvisorHost advisor)
+        /// <summary>Only one of the two sources has anything: a client runs no commander.</summary>
+        private List<ShownBoard> Boards()
         {
-            var sides = advisor.Visible();
-            if (sides.Count == 0)
+            var boards = advisor.Boards();
+            if (link.View != null)
+                boards.Add(new ShownBoard { Title = "", View = link.View, Claimable = true });
+            return boards;
+        }
+
+        private void Refresh(ObjectiveInfoList list)
+        {
+            var boards = Boards();
+            if (boards.Count == 0)
             {
                 Hide();
                 return;
@@ -66,33 +106,61 @@ namespace NOStrategicOverlay
             root.SetAsLastSibling();
 
             header.Name.text = "COMMAND " + (collapsed ? "[+]" : "[-]");
-            var local = AdvisorHost.LocalSide();
+            var hud = SceneSingleton<CombatHUD>.i;
+            var aircraft = hud != null ? hud.aircraft : null;
             for (var s = 0; s < blocks.Count; s++)
             {
                 var block = blocks[s];
-                var side = !collapsed && s < sides.Count ? sides[s] : null;
-                block.Stance.Object.SetActive(side != null);
-                var operations = side == null ? null : PlanView.Shown(side.Plan);
-                if (side != null)
+                var board = !collapsed && s < boards.Count ? boards[s] : null;
+                block.Stance.Object.SetActive(board != null);
+                var tasks = board == null ? null : BoardDisplay.Shown(board.View, MaxRows);
+                if (board != null)
+                    block.Stance.Name.text = board.Title + PlanView.Label(board.View.Stance);
+                var more = board == null ? 0 : board.View.Tasks.Count - tasks.Count;
+                block.More.Object.SetActive(more > 0);
+                block.More.Name.text = "+" + more + " more";
+                for (var i = 0; i < block.Tasks.Count; i++)
                 {
-                    var stance = PlanView.Label(side.Plan.Stance);
-                    block.Stance.Name.text = sides.Count > 1 || side.Name != local ? side.Name + " " + stance : stance;
-                }
-                for (var i = 0; i < block.Operations.Count; i++)
-                {
-                    var row = block.Operations[i];
-                    var shown = operations != null && i < operations.Count;
-                    row.Object.SetActive(shown);
+                    var row = block.Tasks[i];
+                    var shown = tasks != null && i < tasks.Count;
+                    row.Row.Object.SetActive(shown);
+                    row.Task = shown ? tasks[i] : null;
                     if (!shown)
                         continue;
-                    var operation = operations[i];
-                    row.Name.text = PlanView.Label(operation.Kind);
-                    row.Pos.text = advisor.NameOf(operation.TargetId, operation.Position);
-                    row.Dist.text = PlanView.State(operation);
-                    row.Target = new GlobalPosition(operation.Position.X, 0f, operation.Position.Z);
+                    var task = tasks[i];
+                    var target = new GlobalPosition(task.Position.X, 0f, task.Position.Z);
+                    var distance = aircraft == null ? null
+                        : UnitConverter.DistanceReading(FastMath.Distance(aircraft.GlobalPosition(), target));
+                    row.Row.Name.text = BoardDisplay.Label(task.Type);
+                    row.Row.Pos.text = Where(task, target);
+                    row.Row.Dist.text = BoardDisplay.Detail(task, distance);
+                    row.Row.Target = target;
+                    // Kept in the layout when there is nothing to claim, so that the columns stay aligned.
+                    row.Claim.enabled = board.Claimable && BoardDisplay.CanClaim(task);
+                    row.Box.text = row.Claim.enabled ? (task.Mine ? "[x]" : "[ ]") : "";
                 }
             }
             LayoutRebuilder.ForceRebuildLayoutImmediate(container);
+        }
+
+        /// <summary>A base by its name alone, anything else with its place on this player's grid.</summary>
+        private static string Where(TaskView task, GlobalPosition target)
+        {
+            var map = SceneSingleton<DynamicMap>.i;
+            if (FactionRegistry.airbaseLookup.ContainsKey(task.TargetId) || map == null || map.gridLabels == null)
+                return task.Name;
+            return task.Name + " " + map.gridLabels.GetGridPosition(target);
+        }
+
+        private void Toggle(TaskRow row)
+        {
+            if (row.Task == null)
+                return;
+            // Each does nothing where the other has the board.
+            if (GameReader.IsHost)
+                advisor.Toggle(row.Task);
+            else
+                link.Toggle(row.Task);
         }
 
         private void Hide()
@@ -120,9 +188,9 @@ namespace NOStrategicOverlay
                 for (var s = 0; s < Sides; s++)
                 {
                     var block = new Block { Stance = LogisticsSection.CreateTitle(prefab, section) };
-                    for (var i = 0; i < PlanView.MaxRows; i++)
-                        block.Operations.Add(
-                            LogisticsSection.CreateTargetRow(prefab, section, 170f, 280f, 190f));
+                    for (var i = 0; i < MaxRows; i++)
+                        block.Tasks.Add(CreateTaskRow(prefab, section));
+                    block.More = LogisticsSection.CreateTitle(prefab, section);
                     blocks.Add(block);
                 }
             }
@@ -132,6 +200,24 @@ namespace NOStrategicOverlay
                 throw;
             }
             root = section;
+        }
+
+        private TaskRow CreateTaskRow(ObjectiveInfoList_Item prefab, Transform parent)
+        {
+            var row = new TaskRow { Row = LogisticsSection.CreateTargetRow(prefab, parent, 150f, 250f, 180f) };
+            // A fourth column with a button of its own, so that clicking it does not mark the target.
+            row.Box = Object.Instantiate(row.Row.Dist, row.Row.Dist.transform.parent);
+            row.Box.rectTransform.sizeDelta = new Vector2(60f, row.Box.rectTransform.sizeDelta.y);
+            row.Box.raycastTarget = true;
+            row.Claim = row.Box.gameObject.AddComponent<Button>();
+            row.Claim.transition = Selectable.Transition.None;
+            row.Claim.targetGraphic = row.Box;
+            row.Claim.onClick.AddListener(() =>
+            {
+                Toggle(row);
+                nextRefresh = 0f;
+            });
+            return row;
         }
     }
 }

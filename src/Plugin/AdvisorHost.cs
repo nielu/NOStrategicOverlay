@@ -5,20 +5,25 @@ using System.Globalization;
 using System.Linq;
 using BepInEx.Logging;
 using NOStrategicOverlay.Core;
+using NuclearOption.Chat;
+using NuclearOption.ModdingApi;
+using NuclearOption.Networking;
 using NuclearOption.SavedMission;
 using UnityEngine;
 
 namespace NOStrategicOverlay
 {
     /// <summary>
-    /// Runs both sides' commanders on the host, one step a frame, and holds their plans. It only reads the
-    /// game: nothing here gives an order or changes anything.
+    /// Runs both sides' commanders on the host, one step a frame, and holds their plans and task boards.
+    /// Nothing here gives an order; all it does to the game is send chat messages about finished tasks.
     /// </summary>
     internal class AdvisorHost
     {
         private const string Tag = "[advisor] ";
         /// <summary>A road search slower than this is logged (milliseconds).</summary>
         private const double SlowRoadStep = 30;
+        /// <summary>How often players are looked at, for leaving and being shot down.</summary>
+        private const float WatchSeconds = 1f;
 
         /// <summary>One side's memory of one mission.</summary>
         internal class Side
@@ -37,6 +42,7 @@ namespace NOStrategicOverlay
             public bool Mapped;
             public Plan Plan;
             public string Signature;
+            public TaskBoard Board;
         }
 
         private readonly AdvisorSchedule schedule = new AdvisorSchedule();
@@ -53,9 +59,19 @@ namespace NOStrategicOverlay
         private readonly Dictionary<string, SiteKind> siteKinds = new Dictionary<string, SiteKind>();
         private MissionGraph graph;
         private bool running;
+        private readonly TaskBoardOptions tasks = new TaskBoardOptions();
+        private readonly PlayerWatch watch = new PlayerWatch();
+        /// <summary>Who has sent the command, so has the mod. The host is not among them.</summary>
+        private readonly HashSet<string> modded = new HashSet<string>();
+        private float nextWatch;
 
         /// <summary>Goes up whenever there is something new to show, or nothing any more.</summary>
         public int Version { get; private set; }
+
+        public AdvisorHost()
+        {
+            BoardServer.Host = this;
+        }
 
         /// <summary>Call every frame.</summary>
         public void Update()
@@ -79,6 +95,11 @@ namespace NOStrategicOverlay
                 if (work.Step != AdvisorStep.None)
                     Do(work, now);
                 StepRoads();
+                if (now >= nextWatch)
+                {
+                    nextWatch = now + WatchSeconds;
+                    Run("players", () => WatchPlayers());
+                }
             }
             catch (Exception e)
             {
@@ -101,16 +122,148 @@ namespace NOStrategicOverlay
             return GameManager.GetLocalHQ(out hq) && hq != null && hq.faction != null ? hq.faction.factionName : null;
         }
 
-        /// <summary>Puts the plan's chips and assembly points among the labels.</summary>
+        /// <summary>The boards to show: the host's own side's, and the other's with the reveal setting.</summary>
+        public List<ShownBoard> Boards()
+        {
+            var local = LocalSide();
+            var me = LocalKey();
+            var visible = Visible();
+            return visible.Select(s => new ShownBoard
+            {
+                Title = visible.Count > 1 || s.Name != local ? s.Name + " " : "",
+                View = s.Board.View(s.Name == local ? me : null),
+                Claimable = s.Name == local && me != null
+            }).ToList();
+        }
+
+        /// <summary>Claims a task of the host's own side, or gives it up.</summary>
+        public void Toggle(TaskView task)
+        {
+            Side side;
+            var local = LocalSide();
+            var me = LocalKey();
+            if (local == null || me == null || !sides.TryGetValue(local, out side))
+                return;
+            var changed = task.Mine
+                ? side.Board.Unclaim(me, task.Id)
+                : side.Board.Claim(me, task.Id, Time.timeSinceLevelLoad);
+            if (changed)
+                Version++;
+        }
+
+        /// <summary>A client's command, answered from the board of the side the game says it is on.</summary>
+        public BoardReply Answer(PlayerHandle sender, string args)
+        {
+            var key = Key(sender.SteamId, sender.PlayerIndex);
+            modded.Add(key);
+            var name = sender.FactionName;
+            Side side = null;
+            if (name != null)
+                sides.TryGetValue(name, out side);
+            var board = side == null ? null : side.Board;
+            var revision = board == null ? 0 : board.Revision;
+            var reply = BoardCommands.Execute(board, key, args, Time.timeSinceLevelLoad);
+            // A claim shows in the host's own list at once.
+            if (board != null && board.Revision != revision)
+                Version++;
+            return reply;
+        }
+
+        private static string Key(ulong steamId, int index)
+        {
+            // Without Steam there is no id, but the game's own number is the player's for the session.
+            return steamId != 0
+                ? steamId.ToString(CultureInfo.InvariantCulture)
+                : "#" + index.ToString(CultureInfo.InvariantCulture);
+        }
+
+        /// <summary>The host's own player, or null on a dedicated server.</summary>
+        private static string LocalKey()
+        {
+            Player player;
+            return GameManager.GetLocalPlayer(out player) && player != null
+                ? Key(player.SteamID, player.PlayerIndex) : null;
+        }
+
+        private void WatchPlayers()
+        {
+            // The faction's own list: the game's lookup of all players is filled on clients only, so it is
+            // empty on a dedicated server.
+            var seen = new List<SeenPlayer>();
+            foreach (var side in sides.Values)
+            {
+                if (side.Hq == null)
+                    continue;
+                foreach (var player in side.Hq.GetPlayers(false))
+                {
+                    var aircraft = player.Aircraft;
+                    seen.Add(new SeenPlayer
+                    {
+                        Key = Key(player.SteamID, player.PlayerIndex),
+                        Side = side.Name,
+                        Aircraft = aircraft == null ? null : aircraft
+                    });
+                }
+            }
+            foreach (var change in watch.Update(seen, ShotDown))
+            {
+                Side side;
+                if (!sides.TryGetValue(change.Side, out side))
+                    continue;
+                if (change.Left)
+                    side.Board.Leave(change.Key);
+                else
+                    side.Board.Release(change.Key);
+                Version++;
+            }
+        }
+
+        private static bool ShotDown(object flown)
+        {
+            var aircraft = (Aircraft)flown;
+            // Also disabled when it is handed back after a sortie.
+            return aircraft != null && aircraft.disabled && aircraft.unitState != Unit.UnitState.Returned;
+        }
+
+        /// <summary>What has just been closed on a side's board.</summary>
+        private void Settle(Side side, List<TaskResult> results)
+        {
+            foreach (var result in results)
+            {
+                if (result.Task.State != TaskState.Done || result.Payouts.Count == 0)
+                    continue;
+                // Rewards are paid here, before the message.
+                Announce(side, result);
+            }
+        }
+
+        /// <summary>A chat line to those paid who have the mod; nobody else hears anything.</summary>
+        private void Announce(Side side, TaskResult result)
+        {
+            var chat = NetworkSceneSingleton<ChatManager>.i;
+            if (chat == null || side.Hq == null)
+                return;
+            var me = LocalKey();
+            var text = "NSO " + BoardDisplay.Label(result.Task.Type) + " " + result.Task.Name + " done";
+            foreach (var player in side.Hq.GetPlayers(false))
+            {
+                var key = Key(player.SteamID, player.PlayerIndex);
+                if ((key == me || modded.Contains(key)) && result.Payouts.Any(p => p.Player == key))
+                    chat.RpcTargetServerMessage(player.Owner, text, false);
+            }
+        }
+
+        /// <summary>Puts the tasks' chips and the plan's assembly points among the labels.</summary>
         public void Decorate(List<SiteLabel> labels)
         {
             var local = LocalSide();
             var marks = new List<CommandMark>();
             foreach (var side in Visible())
             {
-                // Without a grid reference: a label of its own gets one when it is drawn.
-                marks.AddRange(CommandMarks.From(
-                    side.Plan, (id, at) => NameOf(id, null), side.Name == local ? "" : side.Name + " "));
+                var prefix = side.Name == local ? "" : side.Name + " ";
+                marks.AddRange(BoardDisplay.Marks(side.Board.View(null), prefix));
+                marks.AddRange(CommandMarks.From(side.Plan, (id, at) => NameOf(id, null), prefix)
+                    .Where(m => m.Assembly));
             }
             CommandMarks.Apply(labels, marks);
         }
@@ -167,6 +320,9 @@ namespace NOStrategicOverlay
             timings.Reset();
             sides.Clear();
             ticking.Clear();
+            watch.Reset();
+            modded.Clear();
+            nextWatch = 0f;
             unitNames.Clear();
             siteKinds.Clear();
             graph = null;
@@ -224,7 +380,9 @@ namespace NOStrategicOverlay
                     side = new Side
                     {
                         Name = name,
-                        Commander = new Commander(new PlannerOptions(), new StanceOptions(), seed)
+                        Commander = new Commander(new PlannerOptions(), new StanceOptions(), seed),
+                        // A new board must not look like an earlier one a client still holds.
+                        Board = new TaskBoard(tasks, seeds.Next(1, 1 << 30))
                     };
                     sides.Add(name, side);
                     Plugin.Log.LogInfo(Tag + "commander for " + name + ", seed " + seed);
@@ -281,6 +439,10 @@ namespace NOStrategicOverlay
                 Needs = side.Needs
             });
             side.Plan = plan;
+            // Names go without a grid reference: each player's own map adds it. No judge yet, so nothing
+            // is done or has failed but what the commander gives up.
+            Settle(side, side.Board.Update(
+                plan, Time.timeSinceLevelLoad, side.Hq.factionPlayers.Count, (id, at) => NameOf(id, null), null));
             Version++;
 
             var signature = PlanLog.Signature(plan);

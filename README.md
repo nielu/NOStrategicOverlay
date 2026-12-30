@@ -78,13 +78,16 @@ With `ObjectiveTab = true` the OBJ tab of the map screen gains:
 
 ## Command (advisor)
 
-Only the host has it; on a multiplayer client it is simply absent, and nothing is sent to clients.
-A commander for each side reads the mission, what its side has spotted and its own units, and makes a
-plan about every `TickSeconds`. **It gives no orders and changes nothing in the game.**
+It runs on the host. A commander for each side reads the mission, what its side has spotted and its own
+units, and makes a plan about every `TickSeconds`. **It gives no orders.** The plan becomes a task board
+for the side's players.
 
+- **Multiplayer:** players with the mod read the host's board; a host or client without it is left as it
+  was (the host's `/nso` command is listed in `/help`).
 - **OBJ tab:** a **Command** section above Logistics with the stance (`ATTACK`, `HOLD`, `REBUILD`) and
-  up to 5 operations: kind, target, phase and vehicles assigned/needed. The main attack is always among
-  them. Click a row to mark the target; click the header to collapse it.
+  up to 8 tasks: type, target, phase n of m, claim count and distance. Click a row to mark the target, its
+  `[ ]` box to claim it or give it up; click the header to collapse it. A claim lasts 10 minutes and ends
+  when you are shot down or leave. Tasks are not yet completed or rewarded.
 - **DEAD:** destroy the air defences that cover a target before attacking it. Vehicles with a gun but a
   low anti-air rating (tanks, IFVs) are not air defences. Air defences side by side are one target, which
   is finished before another is started; after half an hour of one after another, plus the drive, the
@@ -123,7 +126,7 @@ side, starts it from nothing.
 | `RevealAllWhenHost` | `false` | Show enemy details; has an effect only when you are the host |
 | `ObjectiveTab` | `true` | Airbase names and the Logistics section in the OBJ tab |
 | `MinMapZoom` | `0.5` | How far the full map zooms out, 0.2 to 1 (the game's own limit is 1) |
-| `Enabled` (section `Advisor`) | `true` | The Command section, its chips and its log lines; host only |
+| `Enabled` (section `Advisor`) | `true` | As host: the commander, its task board and its log lines |
 | `TickSeconds` (section `Advisor`) | `45` | Seconds between plans, 10 to 600 |
 | `HideGameBasePopup` | `true` | Hides the game's hover popup over bases while the labels are on. It is the only place that lists hangars by type: press F10 until the labels are off to see it |
 | `RegionalZoom` | `10` | Zoom from which tags carry words and numbers, in map units per kilometre |
