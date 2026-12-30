@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
@@ -30,6 +31,11 @@ namespace NOStrategicOverlay
         internal static ConfigEntry<bool> AdvisorEnabled;
         internal static ConfigEntry<float> AdvisorTickSeconds;
 
+        internal static ConfigEntry<bool> TasksEnabled;
+        internal static ConfigEntry<float> TaskRewardMultiplier;
+        internal static readonly Dictionary<TaskType, ConfigEntry<float>> TaskSizes =
+            new Dictionary<TaskType, ConfigEntry<float>>();
+
         private static OverlayHelper helper;
 
         private void Awake()
@@ -61,6 +67,17 @@ namespace NOStrategicOverlay
             AdvisorTickSeconds = Config.Bind("Advisor", "TickSeconds", 45f, new ConfigDescription(
                 "Seconds between plans", new AcceptableValueRange<float>(AdvisorSchedule.MinimumTick, 600f)));
 
+            TasksEnabled = Config.Bind("Tasks", "Enabled", true,
+                "Put up tasks for the players and pay for finished ones, when you are the host");
+            TaskRewardMultiplier = Config.Bind("Tasks", "RewardMultiplier", 1f, new ConfigDescription(
+                "Scales every task's reward; 0 pays nothing", new AcceptableValueRange<float>(0f, 10f)));
+            foreach (var size in new TaskBoardOptions().Rewards)
+            {
+                TaskSizes[size.Key] = Config.Bind("Tasks", size.Key + "Reward", size.Value, new ConfigDescription(
+                    "Size of this task's reward: it pays 1.5 to 4.5 times this in score, shared",
+                    new AcceptableValueRange<float>(0f, 20f)));
+            }
+
             OrderExperiment.Bind(Config);
 
             // The overlay works without the patch, so a failure here must not stop the plugin.
@@ -89,6 +106,16 @@ namespace NOStrategicOverlay
             catch (System.Exception e)
             {
                 Log.LogWarning("The game's base popup stays: " + e.Message);
+            }
+
+            // Without these, completed tasks go to their claimants alone.
+            try
+            {
+                TaskHooks.Install();
+            }
+            catch (System.Exception e)
+            {
+                Log.LogWarning("Tasks do not follow rewards: " + e.Message);
             }
 
             // Likewise: without it only the host sees tasks.

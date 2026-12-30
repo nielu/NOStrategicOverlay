@@ -15,11 +15,12 @@ namespace NOStrategicOverlay
 {
     /// <summary>
     /// Runs both sides' commanders on the host, one step a frame, and holds their plans and task boards.
-    /// Nothing here gives an order; all it does to the game is send chat messages about finished tasks.
+    /// Nothing here gives an order; all it does to the game is pay for finished tasks and say so in chat.
     /// </summary>
     internal class AdvisorHost
     {
         private const string Tag = "[advisor] ";
+        private const string TaskTag = "[tasks] ";
         /// <summary>A road search slower than this is logged (milliseconds).</summary>
         private const double SlowRoadStep = 30;
         /// <summary>How often players are looked at, for leaving and being shot down.</summary>
@@ -43,6 +44,7 @@ namespace NOStrategicOverlay
             public Plan Plan;
             public string Signature;
             public TaskBoard Board;
+            public TaskJudge Judge;
         }
 
         private readonly AdvisorSchedule schedule = new AdvisorSchedule();
@@ -60,6 +62,8 @@ namespace NOStrategicOverlay
         private MissionGraph graph;
         private bool running;
         private readonly TaskBoardOptions tasks = new TaskBoardOptions();
+        private readonly JudgeOptions judging = new JudgeOptions();
+        private readonly UnitIndex units = new UnitIndex();
         private readonly PlayerWatch watch = new PlayerWatch();
         /// <summary>Who has sent the command, so has the mod. The host is not among them.</summary>
         private readonly HashSet<string> modded = new HashSet<string>();
@@ -71,6 +75,23 @@ namespace NOStrategicOverlay
         public AdvisorHost()
         {
             BoardServer.Host = this;
+            TaskHooks.Host = this;
+            foreach (var entry in Plugin.TaskSizes)
+                tasks.Rewards[entry.Key] = entry.Value.Value;
+        }
+
+        /// <summary>
+        /// Something the game has just rewarded a player for, counted toward the tasks of the side that paid.
+        /// </summary>
+        public void Rewarded(
+            FactionHQ hq, Player player, RewardKind kind, string targetId, MapPoint? at, float score)
+        {
+            Side side;
+            if (!Plugin.TasksEnabled.Value || !running || hq == null || hq.faction == null
+                || !sides.TryGetValue(hq.faction.factionName, out side))
+                return;
+            side.Board.Credit(
+                Key(player.SteamID, player.PlayerIndex), kind, targetId, at, score, Time.timeSinceLevelLoad);
         }
 
         /// <summary>Call every frame.</summary>
@@ -197,6 +218,13 @@ namespace NOStrategicOverlay
                 foreach (var player in side.Hq.GetPlayers(false))
                 {
                     var aircraft = player.Aircraft;
+                    if (Plugin.TasksEnabled.Value && aircraft != null && !aircraft.disabled)
+                    {
+                        var position = aircraft.GlobalPosition();
+                        side.Board.Presence(
+                            Key(player.SteamID, player.PlayerIndex), new MapPoint(position.x, position.z),
+                            Time.timeSinceLevelLoad);
+                    }
                     seen.Add(new SeenPlayer
                     {
                         Key = Key(player.SteamID, player.PlayerIndex),
@@ -228,17 +256,51 @@ namespace NOStrategicOverlay
         /// <summary>What has just been closed on a side's board.</summary>
         private void Settle(Side side, List<TaskResult> results)
         {
+            // The board closes a task once, so each is paid once.
             foreach (var result in results)
             {
-                if (result.Task.State != TaskState.Done || result.Payouts.Count == 0)
-                    continue;
-                // Rewards are paid here, before the message.
-                Announce(side, result);
+                var paid = new HashSet<string>();
+                var line = new List<string>();
+                if (side.Hq != null)
+                {
+                    foreach (var payout in result.Payouts)
+                        line.Add(payout.Player + " " + Pay(side, payout, paid));
+                }
+                Plugin.Log.LogInfo(TaskTag + side.Name + " " + BoardDisplay.Label(result.Task.Type) + " "
+                    + result.Task.Name + " #" + result.Task.Id + " " + result.Task.State
+                    + (line.Count == 0 ? ", nobody paid" : ": " + string.Join(", ", line.ToArray())));
+                if (paid.Count > 0)
+                    Announce(side, result, paid);
+            }
+        }
+
+        /// <summary>Pays one share to a player still on the side, and says what was done.</summary>
+        private string Pay(Side side, Payout payout, HashSet<string> paid)
+        {
+            try
+            {
+                var player = side.Hq.GetPlayers(false)
+                    .FirstOrDefault(p => Key(p.SteamID, p.PlayerIndex) == payout.Player);
+                if (player == null)
+                    return "gone, unpaid";
+                var pay = TaskPay.For(payout.Amount, Plugin.TaskRewardMultiplier.Value, side.Hq.killReward);
+                if (pay.Score <= 0f)
+                    return "nothing";
+                // Type None: the game's own money and rank handling, without its kill-feed message.
+                side.Hq.RewardPlayer(player, null, pay.Allocation, pay.Score, FactionHQ.RewardType.None);
+                paid.Add(payout.Player);
+                return "score " + pay.Score.ToString("0.0", CultureInfo.InvariantCulture) + " money "
+                    + pay.Allocation.ToString("0.0", CultureInfo.InvariantCulture);
+            }
+            catch (Exception e)
+            {
+                LogOnce("pay", e);
+                return "failed";
             }
         }
 
         /// <summary>A chat line to those paid who have the mod; nobody else hears anything.</summary>
-        private void Announce(Side side, TaskResult result)
+        private void Announce(Side side, TaskResult result, HashSet<string> paid)
         {
             var chat = NetworkSceneSingleton<ChatManager>.i;
             if (chat == null || side.Hq == null)
@@ -248,7 +310,7 @@ namespace NOStrategicOverlay
             foreach (var player in side.Hq.GetPlayers(false))
             {
                 var key = Key(player.SteamID, player.PlayerIndex);
-                if ((key == me || modded.Contains(key)) && result.Payouts.Any(p => p.Player == key))
+                if ((key == me || modded.Contains(key)) && paid.Contains(key))
                     chat.RpcTargetServerMessage(player.Owner, text, false);
             }
         }
@@ -320,6 +382,7 @@ namespace NOStrategicOverlay
             timings.Reset();
             sides.Clear();
             ticking.Clear();
+            units.Clear();
             watch.Reset();
             modded.Clear();
             nextWatch = 0f;
@@ -382,7 +445,8 @@ namespace NOStrategicOverlay
                         Name = name,
                         Commander = new Commander(new PlannerOptions(), new StanceOptions(), seed),
                         // A new board must not look like an earlier one a client still holds.
-                        Board = new TaskBoard(tasks, seeds.Next(1, 1 << 30))
+                        Board = new TaskBoard(tasks, seeds.Next(1, 1 << 30)),
+                        Judge = new TaskJudge(judging)
                     };
                     sides.Add(name, side);
                     Plugin.Log.LogInfo(Tag + "commander for " + name + ", seed " + seed);
@@ -439,10 +503,7 @@ namespace NOStrategicOverlay
                 Needs = side.Needs
             });
             side.Plan = plan;
-            // Names go without a grid reference: each player's own map adds it. No judge yet, so nothing
-            // is done or has failed but what the commander gives up.
-            Settle(side, side.Board.Update(
-                plan, Time.timeSinceLevelLoad, side.Hq.factionPlayers.Count, (id, at) => NameOf(id, null), null));
+            UpdateTasks(side, plan);
             Version++;
 
             var signature = PlanLog.Signature(plan);
@@ -450,6 +511,38 @@ namespace NOStrategicOverlay
                 return;
             side.Signature = signature;
             Write(Plugin.Log, side);
+        }
+
+        private void UpdateTasks(Side side, Plan plan)
+        {
+            var now = Time.timeSinceLevelLoad;
+            Func<BoardTask, TaskVerdict> judge = null;
+            var shown = plan;
+            if (Plugin.TasksEnabled.Value)
+            {
+                units.Refresh();
+                var facts = new TaskFacts(side.Hq, side.Name, side.Memory, intel, units, now);
+                judge = task =>
+                {
+                    try
+                    {
+                        return side.Judge.Judge(task, facts);
+                    }
+                    catch (Exception e)
+                    {
+                        LogOnce("judge " + task.Type, e);
+                        return TaskVerdict.Unmet;
+                    }
+                };
+            }
+            else
+            {
+                // Takes every task off the board.
+                shown = new Plan { Stance = plan.Stance };
+            }
+            // Names go without a grid reference: each player's own map adds it.
+            Settle(side, side.Board.Update(
+                shown, now, side.Hq.factionPlayers.Count, (id, at) => NameOf(id, null), judge));
         }
 
         private void Write(ManualLogSource log, Side side)

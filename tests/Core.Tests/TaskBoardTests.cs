@@ -366,6 +366,8 @@ namespace NOStrategicOverlay.Core.Tests
             board.Claim("x", id, 0f);
             board.Claim("y", id, 0f);
             board.Claim("dead", id, 0f);
+            foreach (var player in new[] { "x", "y", "dead" })
+                board.Presence(player, new MapPoint(100f, 200f), 0f);
             board.Release("dead");
             verdicts["a"] = TaskVerdict.Done;
 

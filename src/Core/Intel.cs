@@ -199,6 +199,21 @@ namespace NOStrategicOverlay.Core
             return false;
         }
 
+        /// <summary>Whether the contact was seen lately enough for its place to be known.</summary>
+        public bool Sees(string id, float now, IntelOptions options)
+        {
+            Contact contact;
+            return contacts.TryGetValue(id, out contact) && !contact.Disproved
+                && Confidence(contact, now, options) >= 0.5f;
+        }
+
+        /// <summary>When the site was last looked at, or null if never.</summary>
+        public float? LookedAt(string siteId)
+        {
+            float time;
+            return looked.TryGetValue(siteId, out time) ? time : (float?)null;
+        }
+
         public static float Confidence(Contact contact, float now, IntelOptions options)
         {
             var halfLife = contact.Static ? options.StaticHalfLife : options.MobileHalfLife;

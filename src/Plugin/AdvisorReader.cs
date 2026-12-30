@@ -108,7 +108,10 @@ namespace NOStrategicOverlay
                 // As the overlay: nothing can be ferried to aircraft.
                 if (unit == null || unit is Aircraft || unit.disabled || !seen.Add(unit))
                     continue;
-                found.Add(new RearmWait { Position = ToPoint(unit.GlobalPosition()), Served = served.Contains(unit) });
+                found.Add(new RearmWait
+                {
+                    Id = IntelReader.IdOf(unit), Position = ToPoint(unit.GlobalPosition()), Served = served.Contains(unit)
+                });
             }
             return found;
         }
@@ -123,20 +126,21 @@ namespace NOStrategicOverlay
                 var airbase = entry.Value;
                 if (airbase == null || airbase.center == null || airbase.disabled)
                     continue;
-                var count = 0;
+                var ids = new List<string>();
                 foreach (var building in airbase.buildings)
                 {
                     if (building == null)
                         continue;
                     inBases.Add(building);
                     if (building.disabled && building.IsRepairable())
-                        count++;
+                        ids.Add(IntelReader.IdOf(building));
                 }
-                if (count > 0 && airbase.CurrentHQ == hq)
+                if (ids.Count > 0 && airbase.CurrentHQ == hq)
                 {
                     found.Add(new DamagedSite
                     {
-                        Id = entry.Key, Position = ToPoint(airbase.center.GlobalPosition()), Count = count
+                        Id = entry.Key, Position = ToPoint(airbase.center.GlobalPosition()), Count = ids.Count,
+                        Ids = ids
                     });
                 }
             }
@@ -150,7 +154,8 @@ namespace NOStrategicOverlay
                     continue;
                 found.Add(new DamagedSite
                 {
-                    Id = IntelReader.IdOf(building), Position = ToPoint(building.GlobalPosition()), Count = 1
+                    Id = IntelReader.IdOf(building), Position = ToPoint(building.GlobalPosition()), Count = 1,
+                    Ids = new List<string> { IntelReader.IdOf(building) }
                 });
             }
             return found;

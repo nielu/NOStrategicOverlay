@@ -66,6 +66,26 @@ namespace NOStrategicOverlay.Core
         internal int Priority;
         internal bool Listed;
         internal float ClosedAt;
+
+        /// <summary>
+        /// Every member it has been listed with, less those seen to have left; see Operation.Members.
+        /// </summary>
+        internal readonly SortedSet<string> Members = new SortedSet<string>(StringComparer.Ordinal);
+        /// <summary>When a plan last had it.</summary>
+        internal float PlannedAt;
+        /// <summary>The members of the last operation that described it, and when.</summary>
+        internal List<string> Listing = new List<string>();
+        internal float ListedAt;
+        /// <summary>For rearming: the units waiting when first claimed or worked on; null before.</summary>
+        internal SortedSet<string> Batch;
+        /// <summary>Claimants whose aircraft have been there while they held the claim.</summary>
+        internal readonly HashSet<string> Visited = new HashSet<string>(StringComparer.Ordinal);
+        /// <summary>A member has been seen to stand.</summary>
+        internal bool SeenAlive;
+        /// <summary>Since when its whole threat has been gone.</summary>
+        internal float? GoneSince;
+        /// <summary>Nobody has claimed it or done anything for it.</summary>
+        internal bool Untouched { get { return Claims.Count == 0 && Contributions.Count == 0; } }
     }
 
     public struct Payout
@@ -113,6 +133,9 @@ namespace NOStrategicOverlay.Core
     /// </summary>
     public class TaskBoard
     {
+        /// <summary>A claimant who did nothing is paid only for having been this close (metres).</summary>
+        private const float VisitRange = 3000f;
+
         private readonly TaskBoardOptions options;
         /// <summary>Every task in progress, listed or held back by the pacing.</summary>
         private readonly List<BoardTask> live = new List<BoardTask>();
@@ -154,6 +177,7 @@ namespace NOStrategicOverlay.Core
             closed.RemoveAll(t => now - t.ClosedAt >= options.LingerSeconds);
 
             var planned = new HashSet<string>(StringComparer.Ordinal);
+            var rearming = new Dictionary<string, KeyValuePair<Operation, int>>(StringComparer.Ordinal);
             // Defences come before everything else, with vehicles or without.
             var operations = plan.Operations.Concat(plan.Unmanned)
                 .OrderBy(o => o.Kind == OperationKind.Defend ? 0 : 1).ToList();
@@ -164,11 +188,13 @@ namespace NOStrategicOverlay.Core
                 var key = Key(type, operation.TargetId);
                 if (!planned.Add(key))
                     continue;
+                if (type == TaskType.Rearm)
+                    rearming[key] = new KeyValuePair<Operation, int>(operation, i);
                 var task = Find(type, operation.TargetId);
                 if (task == null)
                 {
                     task = new BoardTask { Type = type, TargetId = operation.TargetId, Since = now };
-                    Describe(task, operation, i, name);
+                    Describe(task, operation, i, name, now);
                     if (blocked.Contains(key))
                     {
                         // Asked with no id yet: is it a new need, or the one that was closed?
@@ -182,7 +208,7 @@ namespace NOStrategicOverlay.Core
                 }
                 else
                 {
-                    Describe(task, operation, i, name);
+                    Describe(task, operation, i, name, now);
                 }
             }
             // These keep their tasks but put none up.
@@ -195,6 +221,7 @@ namespace NOStrategicOverlay.Core
                 if (task == null)
                     continue;
                 task.Priority = int.MaxValue;
+                task.PlannedAt = now;
                 task.Name = name(operation.TargetId, operation.Position);
                 task.Position = operation.Position;
                 task.Assigned = 0;
@@ -214,9 +241,14 @@ namespace NOStrategicOverlay.Core
 
                 if (verdict == TaskVerdict.Done || verdict == TaskVerdict.Failed)
                 {
-                    if (present)
-                        blocked.Add(key);
                     results.Add(Close(task, verdict == TaskVerdict.Done, now));
+                    // Units that have arrived since a rearming batch was taken get the next task at once.
+                    KeyValuePair<Operation, int> next;
+                    if (verdict == TaskVerdict.Done && rearming.TryGetValue(key, out next)
+                        && next.Key.Members.Except(task.Batch ?? task.Members).Any())
+                        PutUpNext(next.Key, next.Value, task, name, now);
+                    else if (present)
+                        blocked.Add(key);
                 }
                 else if (!present)
                 {
@@ -243,6 +275,7 @@ namespace NOStrategicOverlay.Core
                 task.Timers[player] = now;
             task.Claims.Add(player);
             task.State = TaskState.Claimed;
+            TakeBatch(task);
             Touch();
             return true;
         }
@@ -266,8 +299,40 @@ namespace NOStrategicOverlay.Core
             float sum;
             task.Contributions.TryGetValue(player, out sum);
             task.Contributions[player] = sum + weight;
+            TakeBatch(task);
             if (task.Timers.ContainsKey(player))
                 task.Timers[player] = now;
+        }
+
+        /// <summary>
+        /// Something the game rewarded a player for, counted for every task it serves. Returns how many.
+        /// </summary>
+        /// <param name="targetId">Of the unit or base it was for, or null.</param>
+        /// <param name="at">Where it happened, or null.</param>
+        public int Credit(string player, RewardKind kind, string targetId, MapPoint? at, float weight, float now)
+        {
+            var matched = Attribution.Match(live, kind, targetId, at);
+            foreach (var task in matched)
+                Contribute(player, task.Id, weight, now);
+            return matched.Count;
+        }
+
+        /// <summary>
+        /// A player's aircraft is here: having gone to look counts for recon, once, and having gone to what
+        /// one has claimed makes the claim worth something.
+        /// </summary>
+        public void Presence(string player, MapPoint at, float now)
+        {
+            foreach (var task in live)
+            {
+                if (task.Claims.Contains(player) && Situation.Distance(task.Position, at) <= VisitRange)
+                    task.Visited.Add(player);
+            }
+            foreach (var task in Attribution.Match(live, RewardKind.Recon, null, at))
+            {
+                if (!task.Contributions.ContainsKey(player))
+                    Contribute(player, task.Id, 1f, now);
+            }
         }
 
         /// <summary>The player was shot down: the claims go, what was done still counts.</summary>
@@ -346,9 +411,14 @@ namespace NOStrategicOverlay.Core
             return type + ":" + target;
         }
 
-        private void Describe(BoardTask task, Operation operation, int priority, Func<string, MapPoint, string> name)
+        private void Describe(
+            BoardTask task, Operation operation, int priority, Func<string, MapPoint, string> name, float now)
         {
             task.Priority = priority;
+            task.PlannedAt = now;
+            task.ListedAt = now;
+            task.Listing = operation.Members;
+            task.Members.UnionWith(operation.Members);
             task.Name = name(operation.TargetId, operation.Position);
             task.Position = operation.Position;
             task.Phase = operation.Phase;
@@ -379,6 +449,7 @@ namespace NOStrategicOverlay.Core
         {
             if (!task.Claims.Remove(player))
                 return false;
+            task.Visited.Remove(player);
             if (task.Claims.Count == 0)
                 task.State = TaskState.Open;
             return true;
@@ -395,11 +466,31 @@ namespace NOStrategicOverlay.Core
                 return result;
             var shares = task.Contributions.Count > 0
                 ? task.Contributions.ToList()
-                : task.Claims.Select(p => new KeyValuePair<string, float>(p, 1f)).ToList();
+                : task.Claims.Where(task.Visited.Contains)
+                    .Select(p => new KeyValuePair<string, float>(p, 1f)).ToList();
             var total = shares.Sum(s => s.Value);
             foreach (var share in shares)
                 result.Payouts.Add(new Payout { Player = share.Key, Amount = task.Reward * (share.Value / total) });
             return result;
+        }
+
+        /// <summary>A fresh task for what a closed rearming one did not cover.</summary>
+        private void PutUpNext(
+            Operation operation, int priority, BoardTask done, Func<string, MapPoint, string> name, float now)
+        {
+            var task = new BoardTask
+            {
+                Id = nextId++, Type = done.Type, TargetId = done.TargetId, Since = now
+            };
+            Describe(task, operation, priority, name, now);
+            task.Members.ExceptWith(done.Batch ?? done.Members);
+            live.Add(task);
+        }
+
+        private static void TakeBatch(BoardTask task)
+        {
+            if (task.Type == TaskType.Rearm && task.Batch == null)
+                task.Batch = new SortedSet<string>(task.Members, StringComparer.Ordinal);
         }
 
         /// <summary>Claimed ones first, then one of each type, then the rest, all by priority.</summary>

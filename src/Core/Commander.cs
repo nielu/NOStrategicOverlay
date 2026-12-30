@@ -50,6 +50,8 @@ namespace NOStrategicOverlay.Core
         private readonly HashSet<string> unmanned = new HashSet<string>(StringComparer.Ordinal);
         /// <summary>The members of each enemy group seen moving at the last tick, by its name.</summary>
         private readonly Dictionary<string, HashSet<string>> convoys = new Dictionary<string, HashSet<string>>();
+        /// <summary>The strikes so far: see Proposer.Name.</summary>
+        private readonly Dictionary<string, HashSet<string>> strikes = new Dictionary<string, HashSet<string>>();
         /// <summary>The groups of enemy air defences at the last tick, by name.</summary>
         private readonly Dictionary<string, AirDefenceGroup> airDefences = new Dictionary<string, AirDefenceGroup>();
         /// <summary>
@@ -88,7 +90,7 @@ namespace NOStrategicOverlay.Core
             Proposer.GroupAirDefences(
                 situation, airDefences,
                 clearing == null ? null : clearing.Key.Substring(clearing.Key.IndexOf(':') + 1));
-            var attacks = Proposer.Attacks(situation, threats, convoys);
+            var attacks = Proposer.Attacks(situation, threats, convoys, strikes);
             MoveOn(situation, attacks, current);
             MoveOn(situation, attacks, suspended);
             var candidates = Assess(situation, attacks, pool);
@@ -438,7 +440,7 @@ namespace NOStrategicOverlay.Core
                 var candidate = new Candidate
                 {
                     Kind = needs[i].Kind, TargetId = needs[i].TargetId, Position = needs[i].Position,
-                    Value = options.SupportValue * needs[i].Urgency
+                    Value = options.SupportValue * needs[i].Urgency, Members = needs[i].Members
                 };
                 candidate.Score = new Score
                 {
@@ -617,7 +619,7 @@ namespace NOStrategicOverlay.Core
                 Kind = candidate.Kind, TargetId = candidate.TargetId, Position = candidate.Position,
                 For = candidate.For, Score = candidate.Score, Minimum = candidate.Minimum,
                 Desired = candidate.Desired, Assigned = force.Strength,
-                Units = force.Units.Select(u => u.Id).ToList()
+                Units = force.Units.Select(u => u.Id).ToList(), Members = candidate.Members.ToList()
             };
             float started;
             operation.Since = since.TryGetValue(operation.Key, out started) ? started : situation.Input.Now;

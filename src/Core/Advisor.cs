@@ -117,6 +117,7 @@ namespace NOStrategicOverlay.Core
     {
         public MapPoint Position;
         public bool Served;
+        public string Id;
     }
 
     /// <summary>A base or factory with destroyed buildings that can be rebuilt.</summary>
@@ -125,6 +126,8 @@ namespace NOStrategicOverlay.Core
         public string Id;
         public MapPoint Position;
         public int Count;
+        /// <summary>The destroyed buildings.</summary>
+        public List<string> Ids;
     }
 
     public static class SupportNeeds
@@ -160,13 +163,16 @@ namespace NOStrategicOverlay.Core
                     order.Add(need);
                 }
                 need.Urgency = Math.Min(1f, need.Urgency + (unit.Served ? 0.5f : 1f) / Full);
+                if (unit.Id != null)
+                    need.Members.Add(unit.Id);
             }
             foreach (var site in damaged.Where(d => d.Count > 0))
             {
                 order.Add(new SupportNeed
                 {
                     Kind = OperationKind.Repair, TargetId = site.Id, Position = site.Position,
-                    Urgency = Math.Min(1f, site.Count / Full)
+                    Urgency = Math.Min(1f, site.Count / Full),
+                    Members = site.Ids ?? new List<string>()
                 });
             }
             return order;

@@ -342,5 +342,18 @@ namespace NOStrategicOverlay.Core.Tests
             memory.Update(45f, Reading(Enemy("a", 20000f, 45f)), new[] { Site() }, Options);
             Assert.Equal(SiteKnowledge.NeverScouted, memory.Report(Site(), 45f, Options).State);
         }
+
+        [Fact]
+        public void A_contact_is_seen_only_while_fresh()
+        {
+            var memory = new SideMemory();
+            var reading = new SideReading();
+            reading.Contacts.Add(new Contact { Id = "a", LastSeen = 0f });
+            var options = new IntelOptions();
+            memory.Update(0f, reading, new MissionSite[0], options);
+            Assert.True(memory.Sees("a", 100f, options));
+            Assert.False(memory.Sees("a", 400f, options));
+            Assert.False(memory.Sees("b", 0f, options));
+        }
     }
 }

@@ -49,6 +49,11 @@ namespace NOStrategicOverlay.Core
         public float Minimum;
         public float Desired;
         public List<string> Units = new List<string>();
+        /// <summary>
+        /// What it is about, by id: enemy units for attacks and defences, units waiting for ammo, damaged
+        /// buildings. Completion is judged on these.
+        /// </summary>
+        public List<string> Members = new List<string>();
         public Strength Assigned;
         /// <summary>For "assigned / needed": Units.Count of this many.</summary>
         public int UnitsNeeded;
@@ -117,6 +122,8 @@ namespace NOStrategicOverlay.Core
         public MapPoint Position;
         /// <summary>0 to 1.</summary>
         public float Urgency;
+        /// <summary>The waiting units or damaged buildings.</summary>
+        public List<string> Members = new List<string>();
     }
 
     /// <summary>Everything one side knows at one tick. Nothing else reaches the planner.</summary>

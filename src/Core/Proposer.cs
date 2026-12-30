@@ -31,6 +31,8 @@ namespace NOStrategicOverlay.Core
         public bool Left;
         /// <summary>For a defence: the contacts it answers.</summary>
         public List<string> Threats;
+        /// <summary>See Operation.Members.</summary>
+        public List<string> Members = new List<string>();
         /// <summary>Why it cannot be done now, or null.</summary>
         public string Block;
         /// <summary>Given up in this tick.</summary>
@@ -66,11 +68,12 @@ namespace NOStrategicOverlay.Core
         /// <summary>Capture, Strike and Interdict.</summary>
         /// <param name="threats">Contacts that a defence answers: not also convoys.</param>
         public static List<Candidate> Attacks(
-            Situation situation, ICollection<string> threats, Dictionary<string, HashSet<string>> convoys)
+            Situation situation, ICollection<string> threats, Dictionary<string, HashSet<string>> convoys,
+            Dictionary<string, HashSet<string>> clusters)
         {
             var attacks = new List<Candidate>();
             attacks.AddRange(Captures(situation));
-            attacks.AddRange(Strikes(situation));
+            attacks.AddRange(Strikes(situation, clusters));
             attacks.AddRange(Interdictions(situation, attacks, threats, convoys));
             return attacks;
         }
@@ -134,7 +137,8 @@ namespace NOStrategicOverlay.Core
         /// Only targets the side tracks, or factories it knows of: the goal's own position may be what the
         /// mission knows rather than what we have seen. Targets side by side are one strike.
         /// </summary>
-        private static IEnumerable<Candidate> Strikes(Situation situation)
+        private static IEnumerable<Candidate> Strikes(
+            Situation situation, Dictionary<string, HashSet<string>> clusters)
         {
             var strikes = new List<Candidate>();
             var goals = situation.Goals.Where(g => g.Kind == GoalKind.Destroy)
@@ -159,19 +163,50 @@ namespace NOStrategicOverlay.Core
                 if (cluster != null)
                 {
                     cluster.Value = Math.Min(1f, cluster.Value + goal.Value);
+                    cluster.Members.Add(goal.TargetId);
                     continue;
                 }
                 strikes.Add(new Candidate
                 {
                     Kind = OperationKind.Strike, TargetId = goal.TargetId, Value = goal.Value,
                     Position = position, Radius = situation.Input.Intel.SiteRadius,
+                    Members = new List<string> { goal.TargetId },
                     Defenders = situation.Defenders(position, situation.Input.Intel.SiteRadius),
                     Information = contact == null ? 1f
                         : 0.5f + 0.5f * SideMemory.Confidence(contact, situation.Input.Now, situation.Input.Intel),
                     Block = ship ? "ground units cannot attack ships" : null
                 });
             }
+            Name(strikes, clusters);
             return strikes;
+        }
+
+        /// <summary>
+        /// A strike keeps the name it had while any of its targets remains, so that it is one operation also
+        /// after the target it is named after has gone.
+        /// </summary>
+        /// <param name="clusters">Every strike so far, by name, with all the targets it has had.</param>
+        private static void Name(List<Candidate> strikes, Dictionary<string, HashSet<string>> clusters)
+        {
+            var taken = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var strike in strikes.Where(s => !s.Unseen))
+            {
+                var name = clusters.Where(c => !taken.Contains(c.Key) && c.Value.Overlaps(strike.Members))
+                    .Select(c => c.Key).OrderBy(k => k, StringComparer.Ordinal).FirstOrDefault();
+                if (name == null)
+                {
+                    name = strike.TargetId;
+                    while (taken.Contains(name) || clusters.ContainsKey(name))
+                        name += NameSuffix;
+                    clusters.Add(name, new HashSet<string>());
+                }
+                taken.Add(name);
+                clusters[name].UnionWith(strike.Members);
+                strike.TargetId = name;
+            }
+            // A target that is not spotted may be the one a strike is still named after.
+            foreach (var unseen in strikes.Where(s => s.Unseen && taken.Contains(s.TargetId)))
+                unseen.TargetId += NameSuffix;
         }
 
         /// <summary>Enemy factories we know of, and groups of enemy vehicles away from any base.</summary>
@@ -190,7 +225,9 @@ namespace NOStrategicOverlay.Core
                 if (site.Kind != SiteKind.FactorySite || string.IsNullOrEmpty(site.Owner)
                     || site.Owner == situation.Input.Faction || !Known(site, situation) || covered(site.Position))
                     continue;
-                found.Add(Interdiction(situation, site.Id, site.Position, situation.Options.FactoryValue, 1f));
+                var factory = Interdiction(situation, site.Id, site.Position, situation.Options.FactoryValue, 1f);
+                factory.Members.Add(site.Id);
+                found.Add(factory);
             }
 
             var moving = situation.Contacts
@@ -207,10 +244,13 @@ namespace NOStrategicOverlay.Core
             Action<string, Contact, List<Contact>> add = (name, seed, group) =>
             {
                 seen[name] = new HashSet<string>(group.Select(c => c.Id));
-                if (!covered(seed.Position))
-                    found.Add(Interdiction(
-                        situation, name, seed.Position, situation.Options.ConvoyValue,
-                        0.5f + 0.5f * situation.Freshness(group)));
+                if (covered(seed.Position))
+                    return;
+                var convoy = Interdiction(
+                    situation, name, seed.Position, situation.Options.ConvoyValue,
+                    0.5f + 0.5f * situation.Freshness(group));
+                convoy.Members.AddRange(group.Select(c => c.Id));
+                found.Add(convoy);
             };
 
             // Those of the last tick first, so that they keep their names as members die and join.
@@ -287,6 +327,7 @@ namespace NOStrategicOverlay.Core
                 place.Defenders = threat.Sum(c => c.Strength.AntiArmour);
                 place.Information = 0.5f + 0.5f * situation.Freshness(threat);
                 place.Threats = threat.Select(c => c.Id).ToList();
+                place.Members = place.Threats;
                 found.Add(place);
             }
             return found;
@@ -417,6 +458,7 @@ namespace NOStrategicOverlay.Core
                     found.Add(new Candidate
                     {
                         Kind = OperationKind.SuppressAirDefence, TargetId = group.Name, For = attack.TargetId,
+                        Members = group.Members.Select(c => c.Id).ToList(),
                         Position = position, Radius = situation.Input.Intel.SiteRadius, Value = attack.Value,
                         Defenders = situation.Defenders(position, situation.Input.Intel.SiteRadius),
                         Information = 0.5f + 0.5f * situation.Freshness(group.Members),
