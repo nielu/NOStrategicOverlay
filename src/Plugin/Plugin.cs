@@ -31,6 +31,7 @@ namespace NOStrategicOverlay
         internal static ConfigEntry<bool> AdvisorEnabled;
         internal static ConfigEntry<float> AdvisorTickSeconds;
         internal static ConfigEntry<bool> GiveOrders;
+        internal static ConfigEntry<bool> DirectAircraft;
 
         internal static ConfigEntry<bool> TasksEnabled;
         internal static ConfigEntry<float> TaskRewardMultiplier;
@@ -70,6 +71,8 @@ namespace NOStrategicOverlay
 
             GiveOrders = Config.Bind("Commander", "GiveOrders", true,
                 "Both sides' commanders order their idle ground vehicles about; a player's order always wins");
+            DirectAircraft = Config.Bind("Commander", "DirectAircraft", true,
+                "Both sides' commanders choose which AI aircraft the game puts up, within the game's own limits");
 
             TasksEnabled = Config.Bind("Tasks", "Enabled", true,
                 "Put up tasks for the players and pay for finished ones, when you are the host");
@@ -120,6 +123,16 @@ namespace NOStrategicOverlay
             catch (System.Exception e)
             {
                 Log.LogWarning("Artillery keeps its own targets: " + e.Message);
+            }
+
+            // Without it the game picks its own aircraft.
+            try
+            {
+                AirSpawnPatch.Install(new Harmony(Guid));
+            }
+            catch (System.Exception e)
+            {
+                Log.LogWarning("The game picks its own aircraft: " + e.Message);
             }
 
             // Without these, completed tasks go to their claimants alone.

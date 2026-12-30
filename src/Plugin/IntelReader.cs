@@ -49,6 +49,7 @@ namespace NOStrategicOverlay
                         // The weapons are the type's too.
                         GroundRange = GroundRangeOf(unit),
                         AirRange = unit.GetMaxRangeAntiAir(),
+                        Radar = unit.radar is Radar,
                         LastSeen = info.lastSpottedTime
                     });
                 }

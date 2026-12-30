@@ -14,8 +14,8 @@ namespace NOStrategicOverlay
 {
     /// <summary>
     /// Runs both sides' commanders on the host, one step a frame, and holds their plans and task boards.
-    /// What it does to the game: orders idle vehicles (GroundOrderRunner), pays for finished tasks and tells
-    /// those paid.
+    /// What it does to the game: orders idle vehicles (GroundOrderRunner), chooses the AI aircraft that are put
+    /// up (AirCommand), pays for finished tasks and tells those paid.
     /// </summary>
     internal class AdvisorHost
     {
@@ -54,6 +54,7 @@ namespace NOStrategicOverlay
             public TaskBoard Board;
             public TaskJudge Judge;
             public GroundOrderRunner Orders;
+            public readonly AirCommand Air = new AirCommand();
         }
 
         private readonly AdvisorSchedule schedule = new AdvisorSchedule();
@@ -90,6 +91,7 @@ namespace NOStrategicOverlay
             this.popup = popup;
             BoardServer.Host = this;
             TaskHooks.Host = this;
+            AirSpawnPatch.Host = this;
             foreach (var entry in Plugin.TaskSizes)
                 tasks.Rewards[entry.Key] = entry.Value.Value;
         }
@@ -106,6 +108,16 @@ namespace NOStrategicOverlay
                 return;
             side.Board.Credit(
                 Key(player.SteamID, player.PlayerIndex), kind, targetId, at, score, Time.timeSinceLevelLoad);
+        }
+
+        /// <summary>The game's turn to put up an AI aircraft. True if the game is not to do it itself.</summary>
+        public bool DeployAircraft(FactionHQ hq)
+        {
+            Side side;
+            if (!Directing || !running || !GameReader.IsHost || !MissionManager.IsRunning || hq == null
+                || hq.faction == null || !sides.TryGetValue(hq.faction.factionName, out side) || side.Hq != hq)
+                return false;
+            return side.Air.Deploy(hq, Time.timeSinceLevelLoad);
         }
 
         /// <summary>Call every frame.</summary>
@@ -153,6 +165,23 @@ namespace NOStrategicOverlay
         private static bool Ordering
         {
             get { return Plugin.GiveOrders.Value && GroundOrderRunner.Possible(); }
+        }
+
+        private static bool Directing
+        {
+            get { return Plugin.AdvisorEnabled.Value && Plugin.DirectAircraft.Value && AirCommand.Possible(); }
+        }
+
+        /// <summary>What the commander is told about aircraft and nuclear weapons.</summary>
+        private void ReadAir(Side side, PlannerInput input)
+        {
+            Run("warheads " + side.Name, () =>
+            {
+                input.NuclearAllowed = MissionManager.AllowTactical();
+                input.Warheads = side.Hq.GetWarheadStockpile();
+            });
+            if (Directing)
+                Run("aircraft " + side.Name, () => input.Air = side.Air.Read(side.Hq, Time.timeSinceLevelLoad));
         }
 
         private void StepOrders(float now)
@@ -575,6 +604,7 @@ namespace NOStrategicOverlay
             {
                 // Orders from an old plan are not left standing.
                 side.Orders.ReleaseAll("no plan");
+                side.Air.Cancel();
                 return;
             }
             var input = new PlannerInput
@@ -593,6 +623,7 @@ namespace NOStrategicOverlay
                 Needs = side.Needs,
                 Waiting = Ordering ? side.Orders.Waiting() : new Dictionary<string, string>()
             };
+            ReadAir(side, input);
             Plan plan;
             try
             {
@@ -603,8 +634,11 @@ namespace NOStrategicOverlay
             catch
             {
                 side.Orders.ReleaseAll("an error");
+                side.Air.Cancel();
                 throw;
             }
+            // Two plans missed and the game has its aircraft back.
+            side.Air.Take(plan.Air, input.Air, Time.timeSinceLevelLoad, 2f * Plugin.AdvisorTickSeconds.Value);
             side.Plan = plan;
             UpdateTasks(side, plan);
             Version++;

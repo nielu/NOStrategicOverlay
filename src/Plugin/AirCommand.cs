@@ -1,0 +1,350 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Reflection;
+using HarmonyLib;
+using NOStrategicOverlay.Core;
+using NuclearOption.SavedMission;
+using UnityEngine;
+
+namespace NOStrategicOverlay
+{
+    /// <summary>
+    /// One side's AI aircraft, on the host: what the game has that may be put up, what is flying, and putting
+    /// up what the commander wants instead of the game's random pick. One per side and mission.
+    /// Never a nuclear weapon, and never a null loadout: the game arms that itself, with nukes if it may.
+    /// </summary>
+    internal class AirCommand
+    {
+        private const string Tag = "[air] ";
+        private static readonly FieldInfo ActiveField = AccessTools.Field(typeof(FactionHQ), "activeAIAircraft");
+
+        private class Armament
+        {
+            public string Id;
+            public AirCapability Can;
+            public Loadout Loadout;
+            public float Fuel;
+        }
+
+        private class Entry
+        {
+            public AircraftDefinition Definition;
+            public WeaponManager Weapons;
+            public readonly Dictionary<string, Armament> Loadouts = new Dictionary<string, Armament>();
+        }
+
+        private readonly SpawnBook book = new SpawnBook();
+        private readonly Dictionary<string, MapPoint> missions = new Dictionary<string, MapPoint>();
+        private Dictionary<string, Entry> catalogue;
+
+        public static bool Possible()
+        {
+            return ActiveField != null;
+        }
+
+        /// <summary>What the planner may direct, now.</summary>
+        public AirForce Read(FactionHQ hq, float now)
+        {
+            var force = new AirForce { Flying = Look(hq, now), Limit = Limit(hq), Reserve = 0, Supply = 0 };
+            var bases = Bases(hq).ToList();
+            foreach (var pair in Catalogue(hq))
+            {
+                var definition = pair.Value.Definition;
+                var available = Available(hq, definition);
+                if (available <= 0 || !bases.Any(b => b.CanSpawnAircraft(definition)))
+                    continue;
+                force.Supply += available;
+                force.Types.Add(new AircraftType
+                {
+                    Id = pair.Key,
+                    Available = available,
+                    Loadouts = pair.Value.Loadouts.Values
+                        .Select(l => new AirLoadout { Id = l.Id, Can = l.Can }).ToList()
+                });
+            }
+            return force;
+        }
+
+        /// <summary>A new plan, made from what Read gave.</summary>
+        public void Take(AirPlan plan, AirForce force, float now, float life)
+        {
+            if (force == null)
+            {
+                Cancel();
+                return;
+            }
+            missions.Clear();
+            foreach (var mission in plan.Missions)
+                missions[mission.Key] = mission.Position;
+            book.Order(plan, force.Types, now, life);
+        }
+
+        /// <summary>The game spawns as it likes until the next plan.</summary>
+        public void Cancel()
+        {
+            book.Cancel();
+        }
+
+        /// <summary>The game's turn to put up an aircraft. True if the game is not to do it itself.</summary>
+        public bool Deploy(FactionHQ hq, float now)
+        {
+            // First, so that what has appeared is not counted twice.
+            Look(hq, now);
+            var wanted = book.Wanted(now);
+            var flying = Active(hq).Count;
+            var limit = Limit(hq);
+            var action = AirRules.Next(flying, book.Pending, limit, wanted.Count > 0, book.Held(now));
+            if (action != SpawnAction.Spawn)
+                return action == SpawnAction.Hold;
+            foreach (var spawn in wanted)
+            {
+                if (TrySpawn(hq, spawn, now))
+                    return true;
+                book.Failed(spawn);
+            }
+            // Nothing could be put up: the game may still use what is not being held.
+            return AirRules.Next(flying, book.Pending, limit, false, book.Held(now)) == SpawnAction.Hold;
+        }
+
+        private bool TrySpawn(FactionHQ hq, AirSpawn spawn, float now)
+        {
+            Entry entry;
+            Armament armament;
+            if (!Catalogue(hq).TryGetValue(spawn.Type, out entry)
+                || !entry.Loadouts.TryGetValue(spawn.Loadout, out armament))
+                return false;
+            var definition = entry.Definition;
+            if (Available(hq, definition) <= 0 || hq.restrictedAircraft.Contains(definition.jsonKey)
+                || armament.Loadout == null || !armament.Loadout.AllowedByHQ(entry.Weapons, hq)
+                || (Capability(armament.Loadout) & AirCapability.Nuclear) != 0)
+                return false;
+
+            MapPoint at;
+            var placed = missions.TryGetValue(spawn.MissionKey, out at);
+            var bases = Bases(hq)
+                .Where(b => b.CanSpawnAircraft(definition) && Stocked(armament.Loadout, b))
+                .OrderBy(b => placed ? Distance(b, at) : 0f);
+            foreach (var airbase in bases)
+            {
+                var livery = definition.aircraftParameters.GetRandomLiveryForFaction(hq.faction);
+                var result = airbase.TrySpawnAircraft(
+                    null, definition, new LiveryKey(livery), armament.Loadout, null, armament.Fuel);
+                if (!result.Allowed)
+                    continue;
+                var hangar = result.Hangar;
+                var position = hangar.transform.GlobalPosition();
+                book.Started(spawn, KeyOf(hangar), armament.Can, new MapPoint(position.x, position.z), now);
+                Plugin.Log.LogInfo(Tag + hq.faction.factionName + " puts up " + definition.unitName + " ("
+                    + armament.Id + ") for " + spawn.MissionKey);
+                return true;
+            }
+            return false;
+        }
+
+        private List<AirUnit> Look(FactionHQ hq, float now)
+        {
+            var seen = new List<SeenAircraft>();
+            foreach (var aircraft in Active(hq))
+            {
+                if (aircraft == null || aircraft.definition == null)
+                    continue;
+                var position = aircraft.GlobalPosition();
+                var hangar = aircraft.NetworkspawningHangar;
+                seen.Add(new SeenAircraft
+                {
+                    Id = IntelReader.IdOf(aircraft),
+                    Hangar = hangar == null ? null : KeyOf(hangar),
+                    Can = aircraft.loadout == null ? AirCapability.None : Capability(aircraft.loadout),
+                    Position = new MapPoint(position.x, position.z),
+                    Spent = Spent(aircraft)
+                });
+            }
+            return book.Observe(seen, now);
+        }
+
+        /// <summary>Out of something or low on fuel: the game's AI then goes home.</summary>
+        private static bool Spent(Aircraft aircraft)
+        {
+            return aircraft.disabled
+                || aircraft.GetFuelLevel() < aircraft.definition.aircraftParameters.lowFuelThreshold
+                || aircraft.weaponStations.Any(s => s.WeaponInfo != null && !s.WeaponInfo.sling
+                    && !s.WeaponInfo.jato && s.Ammo <= 0);
+        }
+
+        /// <summary>The game's own list, which its limit counts.</summary>
+        private static List<Aircraft> Active(FactionHQ hq)
+        {
+            return (List<Aircraft>)ActiveField.GetValue(hq);
+        }
+
+        private static int Limit(FactionHQ hq)
+        {
+            var enemies = FactionRegistry.GetAllHQs().Where(o => o != hq).Sum(o => o.GetPlayers(false).Count);
+            return AirRules.Limit(
+                hq.AIAircraftLimit, enemies, hq.addAIPerEnemyPlayer,
+                hq.factionPlayers.Count, hq.reduceAIPerFriendlyPlayer);
+        }
+
+        private static int Available(FactionHQ hq, AircraftDefinition definition)
+        {
+            FactionHQ.RuntimeSupply supply;
+            return hq.AircraftSupply.TryGetValue(definition, out supply)
+                ? AirRules.Available(
+                    supply.Count, hq.reserveAirframes, hq.factionPlayers.Count, hq.extraReservesPerPlayer)
+                : 0;
+        }
+
+        private static IEnumerable<Airbase> Bases(FactionHQ hq)
+        {
+            return hq.GetAirbases().Where(b => b != null && b.CurrentHQ == hq && !b.disabled);
+        }
+
+        private static float Distance(Airbase airbase, MapPoint at)
+        {
+            var position = airbase.center.GlobalPosition();
+            var x = position.x - at.X;
+            var z = position.z - at.Z;
+            return x * x + z * z;
+        }
+
+        private static bool Stocked(Loadout loadout, Airbase airbase)
+        {
+            return loadout.mounts.All(m => WeaponChecker.MountAllowedAirbase(m.WeaponMount, airbase));
+        }
+
+        private static string KeyOf(Hangar hangar)
+        {
+            return hangar.GetInstanceID().ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+
+        private Dictionary<string, Entry> Catalogue(FactionHQ hq)
+        {
+            if (catalogue != null)
+                return catalogue;
+            var read = new Dictionary<string, Entry>();
+            foreach (var definition in Encyclopedia.i.aircraft.ToList())
+            {
+                try
+                {
+                    var entry = ReadType(hq, definition);
+                    if (entry == null || entry.Loadouts.Count == 0)
+                        continue;
+                    read[definition.jsonKey] = entry;
+                    Plugin.Log.LogInfo(Tag + hq.faction.factionName + " may use " + definition.unitName + ": "
+                        + string.Join("; ", entry.Loadouts.Values.Select(l => l.Id + " [" + l.Can + "]").ToArray()));
+                }
+                catch (Exception e)
+                {
+                    Plugin.Log.LogWarning(Tag + "an aircraft type was left out: " + e);
+                }
+            }
+            return catalogue = read;
+        }
+
+        private static Entry ReadType(FactionHQ hq, AircraftDefinition definition)
+        {
+            if (definition == null || definition.aircraftParameters == null || definition.unitPrefab == null
+                || hq.restrictedAircraft.Contains(definition.jsonKey))
+                return null;
+            var aircraft = definition.unitPrefab.GetComponent<Aircraft>();
+            if (aircraft == null || aircraft.weaponManager == null)
+                return null;
+            var entry = new Entry { Definition = definition, Weapons = aircraft.weaponManager };
+            var standard = definition.aircraftParameters.StandardLoadouts;
+            if (standard != null && standard.Length > 0)
+            {
+                for (var i = 0; i < standard.Length; i++)
+                {
+                    var one = standard[i];
+                    if (one != null && !one.disabled && one.loadout != null)
+                        Add(hq, entry, i + " " + one.Name, one.loadout, one.FuelRatio);
+                }
+                return entry;
+            }
+
+            // The game has none for this type, so they are put together from what its hardpoints may carry.
+            var mounts = new Dictionary<string, WeaponMount>();
+            var sets = new List<HardpointFacts>();
+            foreach (var set in entry.Weapons.hardpointSets)
+            {
+                var facts = new HardpointFacts { Precludes = set.precludingHardpointSets.Select(p => (int)p).ToList() };
+                foreach (var option in set.weaponOptions)
+                {
+                    if (option == null || option.info == null || option.Cargo || option.info.nuclear
+                        || !WeaponChecker.MountAllowedHQ(option, hq))
+                        continue;
+                    mounts[option.name] = option;
+                    facts.Options.Add(FactsOf(option, null));
+                }
+                sets.Add(facts);
+            }
+            foreach (var built in AirRules.Build(sets))
+            {
+                var loadout = new Loadout(built.Mounts
+                    .Select(id => id == null ? Loadout.Mount.Empty : new Loadout.Mount(mounts[id])).ToList());
+                Add(hq, entry, built.Id, loadout, definition.aircraftParameters.DefaultFuelLevel);
+            }
+            return entry;
+        }
+
+        private static void Add(FactionHQ hq, Entry entry, string id, Loadout loadout, float fuel)
+        {
+            if (!loadout.AllowedByHQ(entry.Weapons, hq))
+                return;
+            var mounts = MountsOf(loadout);
+            var can = AirRules.Capability(mounts);
+            if (!AirRules.Usable(mounts) || (can & AirCapability.Nuclear) != 0)
+                return;
+            entry.Loadouts[id] = new Armament { Id = id, Can = can, Loadout = loadout, Fuel = fuel };
+        }
+
+        private static AirCapability Capability(Loadout loadout)
+        {
+            return AirRules.Capability(MountsOf(loadout));
+        }
+
+        private static List<MountFacts> MountsOf(Loadout loadout)
+        {
+            return loadout.mounts
+                .Where(m => m.WeaponMount != null && m.WeaponMount.info != null)
+                .Select(m => FactsOf(m.WeaponMount, m.CargoLoad)).ToList();
+        }
+
+        private static MountFacts FactsOf(WeaponMount mount, CargoLoad cargo)
+        {
+            var info = mount.info;
+            return new MountFacts
+            {
+                Id = mount.name,
+                AntiSurface = info.effectiveness.antiSurface,
+                AntiAir = info.effectiveness.antiAir,
+                AntiRadar = info.effectiveness.antiRadar,
+                Armour = info.armorTierEffectiveness,
+                Rounds = mount.ammo,
+                Gun = info.gun,
+                Energy = info.energy,
+                Nuclear = info.nuclear,
+                Jammer = info.jammer,
+                Troops = info.troops,
+                Cargo = info.cargo,
+                Vehicles = info.cargo && cargo != null && TakesGround(cargo),
+                MountedUnit = info.mountedUnit
+            };
+        }
+
+        /// <summary>Carries vehicles, all of which can capture and none of which rearms or repairs.</summary>
+        private static bool TakesGround(CargoLoad cargo)
+        {
+            return cargo.CarriedUnits.Count > 0 && cargo.CarriedUnits.All(key =>
+            {
+                UnitDefinition unit;
+                Rearmer rearmer;
+                Repairer repairer;
+                return Encyclopedia.Lookup.TryGetValue(key, out unit) && unit.captureStrength > 0f
+                    && unit.unitPrefab != null && !unit.unitPrefab.TryGetComponent(out rearmer)
+                    && !unit.unitPrefab.TryGetComponent(out repairer);
+            });
+        }
+    }
+}
