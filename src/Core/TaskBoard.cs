@@ -1,0 +1,459 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace NOStrategicOverlay.Core
+{
+    // The numbers of both enums are on the wire.
+    public enum TaskType { Capture, Defend, Strike, Dead, Recon, Rearm, Repair }
+
+    public enum TaskState { Open, Claimed, Done, Failed }
+
+    /// <summary>What the game state says about a task.</summary>
+    public enum TaskVerdict
+    {
+        Unmet,
+        /// <summary>Not yet, but keep it although its operation has gone.</summary>
+        Waiting,
+        Done,
+        Failed
+    }
+
+    public class TaskBoardOptions
+    {
+        /// <summary>This many tasks, and one more for each player of the side.</summary>
+        public int BaseTasks = 3;
+        public float ClaimSeconds = 600f;
+        /// <summary>How long a done or failed task stays on view.</summary>
+        public float LingerSeconds = 30f;
+        /// <summary>Size of each type's reward, before the goal's value.</summary>
+        public Dictionary<TaskType, float> Rewards = new Dictionary<TaskType, float>
+        {
+            { TaskType.Capture, 3f }, { TaskType.Defend, 2f }, { TaskType.Strike, 2f }, { TaskType.Dead, 2.5f },
+            { TaskType.Recon, 1f }, { TaskType.Rearm, 1f }, { TaskType.Repair, 1f }
+        };
+    }
+
+    public class BoardTask
+    {
+        public int Id { get; internal set; }
+        public TaskType Type { get; internal set; }
+        public string TargetId { get; internal set; }
+        public string Name { get; internal set; }
+        public MapPoint Position { get; internal set; }
+        public TaskState State { get; internal set; }
+        public Phase Phase { get; internal set; }
+        /// <summary>"Phase n of m", both 0 if unknown.</summary>
+        public int PhaseStep { get; internal set; }
+        public int PhaseCount { get; internal set; }
+        public int Assigned { get; internal set; }
+        public int Needed { get; internal set; }
+        /// <summary>The type's reward times 0.5 to 1.5 for the goal's value.</summary>
+        public float Reward { get; internal set; }
+        /// <summary>When it was put up.</summary>
+        public float Since { get; internal set; }
+        public IReadOnlyCollection<string> Claimants { get { return Claims; } }
+
+        internal readonly SortedSet<string> Claims = new SortedSet<string>(StringComparer.Ordinal);
+        /// <summary>
+        /// Player to what the claim's expiry counts from: the first claim, or the last contribution since.
+        /// Kept when the claim is dropped, so that claiming again does not put it off.
+        /// </summary>
+        internal readonly Dictionary<string, float> Timers =
+            new Dictionary<string, float>(StringComparer.Ordinal);
+        internal readonly SortedDictionary<string, float> Contributions =
+            new SortedDictionary<string, float>(StringComparer.Ordinal);
+        internal int Priority;
+        internal bool Listed;
+        internal float ClosedAt;
+    }
+
+    public struct Payout
+    {
+        public string Player;
+        public float Amount;
+    }
+
+    /// <summary>A task that has just been done or has failed. Nobody is paid for a failed one.</summary>
+    public class TaskResult
+    {
+        public BoardTask Task;
+        public List<Payout> Payouts = new List<Payout>();
+    }
+
+    /// <summary>A task as one player sees it: what the host reads and what a client is sent.</summary>
+    public class TaskView
+    {
+        public int Id;
+        public TaskType Type;
+        public TaskState State;
+        public string TargetId;
+        public string Name;
+        public MapPoint Position;
+        public Phase Phase;
+        public int PhaseStep;
+        public int PhaseCount;
+        public int Assigned;
+        public int Needed;
+        public float Reward;
+        public int Claims;
+        /// <summary>This player is one of the claimants.</summary>
+        public bool Mine;
+    }
+
+    public class BoardView
+    {
+        public int Revision;
+        public Stance Stance;
+        public List<TaskView> Tasks = new List<TaskView>();
+    }
+
+    /// <summary>
+    /// One side's tasks, made from its commander's plans. Keep one per side and mission; the host alone has it.
+    /// </summary>
+    public class TaskBoard
+    {
+        private readonly TaskBoardOptions options;
+        /// <summary>Every task in progress, listed or held back by the pacing.</summary>
+        private readonly List<BoardTask> live = new List<BoardTask>();
+        private readonly List<BoardTask> closed = new List<BoardTask>();
+        /// <summary>
+        /// Closed while the target was still planned: not put up again until that goes, or the judge no longer
+        /// calls it done or failed.
+        /// </summary>
+        private readonly HashSet<string> blocked = new HashSet<string>(StringComparer.Ordinal);
+        private int nextId = 1;
+        private string signature;
+        /// <summary>The pages of each player's last request, so that all of them show one board.</summary>
+        internal readonly Dictionary<string, List<string>> Snapshots =
+            new Dictionary<string, List<string>>(StringComparer.Ordinal);
+
+        /// <param name="firstRevision">Differs between boards a client might take for one another.</param>
+        public TaskBoard(TaskBoardOptions options, int firstRevision = 0)
+        {
+            this.options = options;
+            Revision = Math.Max(0, firstRevision);
+            Stance = Stance.Hold;
+            Touch();
+        }
+
+        public int Revision { get; private set; }
+        public Stance Stance { get; private set; }
+        /// <summary>For completion and attribution: also what the pacing holds back.</summary>
+        public IReadOnlyList<BoardTask> Live { get { return live; } }
+
+        /// <summary>
+        /// Call every tick with the latest plan; the same plan again does no harm. Returns what was closed.
+        /// </summary>
+        /// <param name="judge">What the game state says of a task, or null.</param>
+        public List<TaskResult> Update(
+            Plan plan, float now, int players, Func<string, MapPoint, string> name,
+            Func<BoardTask, TaskVerdict> judge)
+        {
+            Stance = plan.Stance;
+            closed.RemoveAll(t => now - t.ClosedAt >= options.LingerSeconds);
+
+            var planned = new HashSet<string>(StringComparer.Ordinal);
+            // Defences come before everything else, with vehicles or without.
+            var operations = plan.Operations.Concat(plan.Unmanned)
+                .OrderBy(o => o.Kind == OperationKind.Defend ? 0 : 1).ToList();
+            for (var i = 0; i < operations.Count; i++)
+            {
+                var operation = operations[i];
+                var type = TypeOf(operation.Kind);
+                var key = Key(type, operation.TargetId);
+                if (!planned.Add(key))
+                    continue;
+                var task = Find(type, operation.TargetId);
+                if (task == null)
+                {
+                    task = new BoardTask { Type = type, TargetId = operation.TargetId, Since = now };
+                    Describe(task, operation, i, name);
+                    if (blocked.Contains(key))
+                    {
+                        // Asked with no id yet: is it a new need, or the one that was closed?
+                        var verdict = judge == null ? TaskVerdict.Unmet : judge(task);
+                        if (verdict == TaskVerdict.Done || verdict == TaskVerdict.Failed)
+                            continue;
+                        blocked.Remove(key);
+                    }
+                    task.Id = nextId++;
+                    live.Add(task);
+                }
+                else
+                {
+                    Describe(task, operation, i, name);
+                }
+            }
+            // These keep their tasks but put none up.
+            foreach (var operation in plan.Paused)
+            {
+                var type = TypeOf(operation.Kind);
+                if (!planned.Add(Key(type, operation.TargetId)))
+                    continue;
+                var task = Find(type, operation.TargetId);
+                if (task == null)
+                    continue;
+                task.Priority = int.MaxValue;
+                task.Name = name(operation.TargetId, operation.Position);
+                task.Position = operation.Position;
+                task.Assigned = 0;
+            }
+            blocked.IntersectWith(planned);
+            Expire(now);
+
+            var results = new List<TaskResult>();
+            foreach (var task in live.ToList())
+            {
+                var verdict = judge == null ? TaskVerdict.Unmet : judge(task);
+                var key = Key(task.Type, task.TargetId);
+                var present = planned.Contains(key);
+                if (verdict != TaskVerdict.Done && !present && plan.Decisions.Any(
+                    d => d.GivenUp && TypeOf(d.Kind) == task.Type && d.TargetId == task.TargetId))
+                    verdict = TaskVerdict.Failed;
+
+                if (verdict == TaskVerdict.Done || verdict == TaskVerdict.Failed)
+                {
+                    if (present)
+                        blocked.Add(key);
+                    results.Add(Close(task, verdict == TaskVerdict.Done, now));
+                }
+                else if (!present)
+                {
+                    if (verdict == TaskVerdict.Waiting)
+                        task.Priority = int.MaxValue;
+                    else
+                        live.Remove(task);
+                }
+            }
+            Pace(players);
+            Touch();
+            return results;
+        }
+
+        /// <summary>False unless the task is listed. Claiming reserves nothing.</summary>
+        public bool Claim(string player, int id, float now)
+        {
+            var task = Find(id);
+            if (string.IsNullOrEmpty(player) || task == null || !task.Listed)
+                return false;
+            float since;
+            if (!task.Claims.Contains(player)
+                && (!task.Timers.TryGetValue(player, out since) || now - since > options.ClaimSeconds))
+                task.Timers[player] = now;
+            task.Claims.Add(player);
+            task.State = TaskState.Claimed;
+            Touch();
+            return true;
+        }
+
+        public bool Unclaim(string player, int id)
+        {
+            var task = Find(id);
+            if (string.IsNullOrEmpty(player) || task == null || !Drop(task, player))
+                return false;
+            Touch();
+            return true;
+        }
+
+        /// <summary>Something a player did toward a task, claimed or not.</summary>
+        public void Contribute(string player, int id, float weight, float now)
+        {
+            var task = Find(id);
+            // Also false for a weight that is not a number.
+            if (string.IsNullOrEmpty(player) || task == null || !(weight > 0f && weight <= float.MaxValue))
+                return;
+            float sum;
+            task.Contributions.TryGetValue(player, out sum);
+            task.Contributions[player] = sum + weight;
+            if (task.Timers.ContainsKey(player))
+                task.Timers[player] = now;
+        }
+
+        /// <summary>The player was shot down: the claims go, what was done still counts.</summary>
+        public void Release(string player)
+        {
+            if (string.IsNullOrEmpty(player))
+                return;
+            foreach (var task in live)
+                Drop(task, player);
+            Touch();
+        }
+
+        /// <summary>The player left the game or the side.</summary>
+        public void Leave(string player)
+        {
+            if (string.IsNullOrEmpty(player))
+                return;
+            foreach (var task in live)
+            {
+                task.Contributions.Remove(player);
+                task.Timers.Remove(player);
+            }
+            Snapshots.Remove(player);
+            Release(player);
+        }
+
+        /// <summary>The listed tasks, most important first, then those just closed.</summary>
+        public BoardView View(string player)
+        {
+            var view = new BoardView { Revision = Revision, Stance = Stance };
+            foreach (var task in Shown())
+            {
+                view.Tasks.Add(new TaskView
+                {
+                    Id = task.Id, Type = task.Type, State = task.State, TargetId = task.TargetId, Name = task.Name,
+                    Position = task.Position, Phase = task.Phase, PhaseStep = task.PhaseStep,
+                    PhaseCount = task.PhaseCount, Assigned = task.Assigned, Needed = task.Needed,
+                    Reward = task.Reward, Claims = task.Claims.Count,
+                    Mine = player != null && task.Claims.Contains(player)
+                });
+            }
+            return view;
+        }
+
+        public static TaskType TypeOf(OperationKind kind)
+        {
+            switch (kind)
+            {
+                case OperationKind.Capture: return TaskType.Capture;
+                case OperationKind.Defend: return TaskType.Defend;
+                case OperationKind.SuppressAirDefence: return TaskType.Dead;
+                case OperationKind.Recon: return TaskType.Recon;
+                case OperationKind.Rearm: return TaskType.Rearm;
+                case OperationKind.Repair: return TaskType.Repair;
+                default: return TaskType.Strike;
+            }
+        }
+
+        private IEnumerable<BoardTask> Shown()
+        {
+            return live.Where(t => t.Listed).OrderBy(t => t.Priority).ThenBy(t => t.Id).Concat(closed);
+        }
+
+        private BoardTask Find(int id)
+        {
+            return live.FirstOrDefault(t => t.Id == id);
+        }
+
+        private BoardTask Find(TaskType type, string target)
+        {
+            return live.FirstOrDefault(t => t.Type == type && t.TargetId == target);
+        }
+
+        private static string Key(TaskType type, string target)
+        {
+            return type + ":" + target;
+        }
+
+        private void Describe(BoardTask task, Operation operation, int priority, Func<string, MapPoint, string> name)
+        {
+            task.Priority = priority;
+            task.Name = name(operation.TargetId, operation.Position);
+            task.Position = operation.Position;
+            task.Phase = operation.Phase;
+            var at = operation.Recipe == null ? -1 : Array.IndexOf(operation.Recipe, operation.Phase);
+            task.PhaseStep = at + 1;
+            task.PhaseCount = at < 0 ? 0 : operation.Recipe.Length;
+            task.Assigned = operation.Units.Count;
+            task.Needed = operation.UnitsNeeded;
+            float multiplier;
+            if (!options.Rewards.TryGetValue(task.Type, out multiplier))
+                multiplier = 1f;
+            var value = operation.Score.Value;
+            // Anything that is not a number counts as no value.
+            value = value > 0f ? Math.Min(1f, value) : 0f;
+            task.Reward = multiplier * (0.5f + value);
+        }
+
+        private void Expire(float now)
+        {
+            foreach (var task in live)
+            {
+                foreach (var player in task.Claims.Where(c => now - task.Timers[c] > options.ClaimSeconds).ToList())
+                    Drop(task, player);
+            }
+        }
+
+        private static bool Drop(BoardTask task, string player)
+        {
+            if (!task.Claims.Remove(player))
+                return false;
+            if (task.Claims.Count == 0)
+                task.State = TaskState.Open;
+            return true;
+        }
+
+        private TaskResult Close(BoardTask task, bool done, float now)
+        {
+            live.Remove(task);
+            closed.Add(task);
+            task.State = done ? TaskState.Done : TaskState.Failed;
+            task.ClosedAt = now;
+            var result = new TaskResult { Task = task };
+            if (!done)
+                return result;
+            var shares = task.Contributions.Count > 0
+                ? task.Contributions.ToList()
+                : task.Claims.Select(p => new KeyValuePair<string, float>(p, 1f)).ToList();
+            var total = shares.Sum(s => s.Value);
+            foreach (var share in shares)
+                result.Payouts.Add(new Payout { Player = share.Key, Amount = task.Reward * (share.Value / total) });
+            return result;
+        }
+
+        /// <summary>Claimed ones first, then one of each type, then the rest, all by priority.</summary>
+        private void Pace(int players)
+        {
+            var limit = options.BaseTasks + Math.Max(0, players);
+            var ordered = live.OrderBy(t => t.Priority).ThenBy(t => t.Id).ToList();
+            var types = new HashSet<TaskType>();
+            var count = 0;
+            foreach (var task in ordered)
+            {
+                task.Listed = task.Claims.Count > 0;
+                if (!task.Listed)
+                    continue;
+                types.Add(task.Type);
+                count++;
+            }
+            foreach (var task in ordered)
+            {
+                if (count >= limit)
+                    break;
+                if (task.Listed || !types.Add(task.Type))
+                    continue;
+                task.Listed = true;
+                count++;
+            }
+            foreach (var task in ordered)
+            {
+                if (count >= limit)
+                    break;
+                if (task.Listed)
+                    continue;
+                task.Listed = true;
+                count++;
+            }
+        }
+
+        /// <summary>A new revision whenever what anyone is shown has changed.</summary>
+        private void Touch()
+        {
+            var parts = new List<string> { Stance.ToString() };
+            foreach (var task in Shown())
+            {
+                parts.Add(string.Join("\u001f", new object[]
+                {
+                    task.Id, task.State, task.Name, task.Position.X, task.Position.Z, task.Phase, task.PhaseStep,
+                    task.PhaseCount, task.Assigned, task.Needed, task.Reward, string.Join(",", task.Claims)
+                }));
+            }
+            var now = string.Join("\u001e", parts);
+            if (now == signature)
+                return;
+            signature = now;
+            Revision++;
+        }
+    }
+}

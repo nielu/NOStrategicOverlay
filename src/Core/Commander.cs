@@ -46,6 +46,8 @@ namespace NOStrategicOverlay.Core
         /// <summary>A main attack waiting for the vehicles that defences have taken, or null.</summary>
         private Running suspended;
         private bool defending;
+        /// <summary>The defences of the last tick that nobody could be sent to.</summary>
+        private readonly HashSet<string> unmanned = new HashSet<string>(StringComparer.Ordinal);
         /// <summary>The members of each enemy group seen moving at the last tick, by its name.</summary>
         private readonly Dictionary<string, HashSet<string>> convoys = new Dictionary<string, HashSet<string>>();
         /// <summary>The groups of enemy air defences at the last tick, by name.</summary>
@@ -124,6 +126,7 @@ namespace NOStrategicOverlay.Core
             }
             plan.Operations.AddRange(scouting);
             Support(situation, plan);
+            Pause(situation, plan, attacks, candidates.Concat(recons).ToList());
 
             Explain(plan, candidates, winner, kept, held);
             Remember(plan, winner, held, recons);
@@ -262,6 +265,7 @@ namespace NOStrategicOverlay.Core
         private void GiveUp(Candidate candidate, float now, string why)
         {
             candidate.Block = why;
+            candidate.GivenUp = true;
             givenUp[candidate.Key] = now;
         }
 
@@ -340,7 +344,7 @@ namespace NOStrategicOverlay.Core
         private HashSet<string> Defend(Situation situation, Plan plan, List<OwnUnit> pool)
         {
             var defences = Proposer.Defences(
-                situation, key => since.ContainsKey(key)
+                situation, key => since.ContainsKey(key) || unmanned.Contains(key)
                     ? options.ThreatConfidenceKept : options.ThreatConfidence);
             foreach (var defence in defences)
                 Scoring.Defence(situation, defence, pool, Weight(defence.Key));
@@ -370,6 +374,12 @@ namespace NOStrategicOverlay.Core
                     pair.Value, pool, pair.Key.Position, situation.Input.Distances, Weight(pair.Key.Key));
                 plan.Operations.Add(Build(situation, pair.Key, pair.Value));
                 Record(plan, pair.Key, Verdict.Chosen, "under threat");
+            }
+            unmanned.Clear();
+            foreach (var defence in defences.Where(d => !sent.Any(s => s.Key == d)))
+            {
+                unmanned.Add(defence.Key);
+                plan.Unmanned.Add(Unstaffed(situation, defence));
             }
             foreach (var defence in defences.Where(d => d.Block != null))
                 Record(plan, defence, Verdict.Blocked, defence.Block);
@@ -438,8 +448,47 @@ namespace NOStrategicOverlay.Core
                 var listed = i < options.MaxSupport;
                 if (listed)
                     plan.Operations.Add(Build(situation, candidate, new Force()));
+                else
+                    plan.Unmanned.Add(Unstaffed(situation, candidate));
                 Record(plan, candidate, listed ? Verdict.Chosen : Verdict.Lost,
                     listed ? "needed" : "more urgent needs first");
+            }
+        }
+
+        /// <summary>An operation with nobody on it, scored or not.</summary>
+        private Operation Unstaffed(Situation situation, Candidate candidate)
+        {
+            var operation = Build(situation, candidate, new Force());
+            operation.Score.Value = candidate.Value;
+            return operation;
+        }
+
+        /// <summary>
+        /// What still stands without being worked on: every candidate not taken up, the bases only proposed
+        /// when nothing else can be, and every group of air defences. Given up ones are left out.
+        /// </summary>
+        private static void Pause(
+            Situation situation, Plan plan, List<Candidate> attacks, List<Candidate> candidates)
+        {
+            var taken = new HashSet<string>(
+                plan.Operations.Concat(plan.Unmanned).Select(o => o.Key)
+                    .Concat(candidates.Where(c => c.GivenUp).Select(c => c.Key)),
+                StringComparer.Ordinal);
+            var standing = candidates.Where(c => !c.Unseen)
+                .Concat(Proposer.Opportunities(situation, attacks))
+                .Concat(situation.AirDefences.Select(g => new Candidate
+                {
+                    Kind = OperationKind.SuppressAirDefence, TargetId = g.Name, Position = g.Position
+                }));
+            foreach (var candidate in standing)
+            {
+                if (taken.Add(candidate.Key))
+                {
+                    plan.Paused.Add(new Operation
+                    {
+                        Kind = candidate.Kind, TargetId = candidate.TargetId, Position = candidate.Position
+                    });
+                }
             }
         }
 
@@ -605,7 +654,7 @@ namespace NOStrategicOverlay.Core
             plan.Decisions.Add(new Decision
             {
                 Kind = candidate.Kind, TargetId = candidate.TargetId, Score = candidate.Score,
-                Minimum = candidate.Minimum, Verdict = verdict, Reason = reason
+                Minimum = candidate.Minimum, Verdict = verdict, Reason = reason, GivenUp = candidate.GivenUp
             });
         }
     }

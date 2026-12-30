@@ -75,6 +75,8 @@ namespace NOStrategicOverlay.Core
         public float Minimum;
         public Verdict Verdict;
         public string Reason;
+        /// <summary>This tick is the one it was given up in.</summary>
+        public bool GivenUp;
 
         public override string ToString()
         {
@@ -91,6 +93,15 @@ namespace NOStrategicOverlay.Core
         public List<Operation> Operations = new List<Operation>();
         /// <summary>The attack or suppression among Operations, or null.</summary>
         public Operation MainAttack;
+        /// <summary>
+        /// Needed but with nobody of ours on it: defences without a free vehicle, support past MaxSupport.
+        /// </summary>
+        public List<Operation> Unmanned = new List<Operation>();
+        /// <summary>
+        /// Targets that still stand but are not being worked on: suspended, waiting for a DEAD, replaced or
+        /// left out. Nothing given up is here.
+        /// </summary>
+        public List<Operation> Paused = new List<Operation>();
         public List<Decision> Decisions = new List<Decision>();
         /// <summary>Base id to the units kept there.</summary>
         public Dictionary<string, List<string>> Garrisons = new Dictionary<string, List<string>>();

@@ -33,6 +33,10 @@ namespace NOStrategicOverlay.Core
         public List<string> Threats;
         /// <summary>Why it cannot be done now, or null.</summary>
         public string Block;
+        /// <summary>Given up in this tick.</summary>
+        public bool GivenUp;
+        /// <summary>A strike's target that is not spotted: there is nothing to point at.</summary>
+        public bool Unseen;
 
         public float Minimum;
         public float Desired;
@@ -144,7 +148,7 @@ namespace NOStrategicOverlay.Core
                     strikes.Add(new Candidate
                     {
                         Kind = OperationKind.Strike, TargetId = goal.TargetId, Value = goal.Value,
-                        Block = "not spotted"
+                        Block = "not spotted", Unseen = true
                     });
                     continue;
                 }
