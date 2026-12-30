@@ -45,6 +45,66 @@ namespace NOStrategicOverlay
                     prefix: new HarmonyMethod(typeof(TaskHooks), nameof(Repairing)),
                     finalizer: new HarmonyMethod(typeof(TaskHooks), nameof(Placed)));
             });
+            // Unit.Jam only calls this and is small enough to be inlined into the jamming pod.
+            Patch("jamming", () => harmony.Patch(
+                AccessTools.Method(typeof(Unit), "RpcJam"),
+                postfix: new HarmonyMethod(typeof(TaskHooks), nameof(Jammed))));
+            // Both are needed to tell what a nuclear weapon destroyed.
+            Patch("nuclear strikes", () =>
+            {
+                harmony.Patch(
+                    AccessTools.Method(typeof(Missile), "Detonate"),
+                    prefix: new HarmonyMethod(typeof(TaskHooks), nameof(Detonating)));
+                harmony.Patch(
+                    AccessTools.Method(typeof(Unit), "ReportKilled", new[] { typeof(KillCause) }),
+                    postfix: new HarmonyMethod(typeof(TaskHooks), nameof(Killed)));
+            });
+        }
+
+        /// <summary>The server's side of every tick of every jamming pod, so it has to be quick.</summary>
+        private static void Jammed(Unit __instance, Unit.JamEventArgs args)
+        {
+            try
+            {
+                // AI jammers do no task.
+                var aircraft = args.jammingUnit as Aircraft;
+                if (Host != null && aircraft != null && aircraft.Player != null && args.jamAmount > 0f)
+                    Host.Jammed(aircraft, __instance);
+            }
+            catch (Exception e)
+            {
+                LogOnce(e);
+            }
+        }
+
+        private static void Detonating(Missile __instance)
+        {
+            try
+            {
+                // Already disabled: it has gone off before. Unarmed: it only breaks up.
+                if (Host == null || __instance.disabled || !__instance.IsArmed())
+                    return;
+                var weapon = __instance.GetWeaponInfo();
+                if (weapon != null && weapon.nuclear)
+                    Host.NuclearDetonation(ToPoint(__instance.GlobalPosition()), __instance.GetYield());
+            }
+            catch (Exception e)
+            {
+                LogOnce(e);
+            }
+        }
+
+        private static void Killed(Unit __instance)
+        {
+            try
+            {
+                if (Host != null)
+                    Host.Killed(__instance);
+            }
+            catch (Exception e)
+            {
+                LogOnce(e);
+            }
         }
 
         private static void Patch(string what, Action patch)
@@ -68,6 +128,9 @@ namespace NOStrategicOverlay
                 // The mod's own payments are of type None.
                 if (Host == null || player == null || !TryKind(missionType, out kind))
                     return;
+                // Air cover counts only aircraft shot down.
+                if (kind == RewardKind.Kill && target is Aircraft)
+                    kind = RewardKind.AirKill;
                 string id = null;
                 var at = place;
                 if (kind == RewardKind.Capture)
@@ -162,7 +225,7 @@ namespace NOStrategicOverlay
         private static void LogOnce(Exception e)
         {
             if (!logged)
-                Plugin.Log.LogError("[tasks] a reward was not followed: " + e);
+                Plugin.Log.LogError("[tasks] something in the game was not followed: " + e);
             logged = true;
         }
 

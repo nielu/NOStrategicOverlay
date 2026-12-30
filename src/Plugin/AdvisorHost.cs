@@ -76,6 +76,8 @@ namespace NOStrategicOverlay
         private readonly TaskBoardOptions tasks = new TaskBoardOptions();
         private readonly JudgeOptions judging = new JudgeOptions();
         private readonly UnitIndex units = new UnitIndex();
+        private readonly NuclearBlasts blasts = new NuclearBlasts();
+        private readonly JamClock jamming = new JamClock();
         private readonly PlayerWatch watch = new PlayerWatch();
         /// <summary>For the clients to fetch. The host's own go straight to the popup.</summary>
         private readonly PayQueue payments = new PayQueue();
@@ -111,6 +113,35 @@ namespace NOStrategicOverlay
                 return;
             side.Board.Credit(
                 Key(player.SteamID, player.PlayerIndex), kind, targetId, at, score, Time.timeSinceLevelLoad);
+        }
+
+        /// <summary>A tick of a player's jamming pod on a unit, counted toward its side's SEAD tasks.</summary>
+        public void Jammed(Aircraft jammer, Unit target)
+        {
+            var hq = jammer.NetworkHQ;
+            Side side;
+            if (!Plugin.TasksEnabled.Value || !running || target == null || hq == null || hq.faction == null
+                || target.NetworkHQ == hq || !sides.TryGetValue(hq.faction.factionName, out side))
+                return;
+            var player = Key(jammer.Player.SteamID, jammer.Player.PlayerIndex);
+            var id = IntelReader.IdOf(target);
+            var now = Time.timeSinceLevelLoad;
+            side.Board.Jammed(player, id, jamming.Seconds(player, id, now), now);
+        }
+
+        public void NuclearDetonation(MapPoint at, float yieldKg)
+        {
+            if (running)
+                blasts.Add(at, yieldKg, Time.timeSinceLevelLoad);
+        }
+
+        /// <summary>Something has been destroyed.</summary>
+        public void Killed(Unit unit)
+        {
+            if (!running || !blasts.Any)
+                return;
+            var position = unit.GlobalPosition();
+            blasts.Killed(IntelReader.IdOf(unit), new MapPoint(position.x, position.z), Time.timeSinceLevelLoad);
         }
 
         /// <summary>The game's turn to put up an AI aircraft. True if the game is not to do it itself.</summary>
@@ -521,6 +552,8 @@ namespace NOStrategicOverlay
             sides.Clear();
             ticking.Clear();
             units.Clear();
+            blasts.Clear();
+            jamming.Clear();
             watch.Reset();
             payments.Clear();
             popup.Clear();
@@ -698,7 +731,7 @@ namespace NOStrategicOverlay
             if (Plugin.TasksEnabled.Value)
             {
                 units.Refresh();
-                var facts = new TaskFacts(side.Hq, side.Name, side.Memory, intel, units, now);
+                var facts = new TaskFacts(side.Hq, side.Name, side.Memory, intel, units, blasts, now);
                 judge = task =>
                 {
                     try

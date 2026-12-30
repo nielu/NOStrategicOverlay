@@ -35,7 +35,23 @@ namespace NOStrategicOverlay.Core
         {
             var mine = board.Tasks.Count(t => t.Mine);
             var others = max - mine;
-            return board.Tasks.Where(t => t.Mine || others-- > 0).Take(max).ToList();
+            var shown = board.Tasks.Where(t => t.Mine || others-- > 0).Take(max).ToList();
+            // A SEAD goes right under what it covers.
+            foreach (var sead in shown.Where(t => t.Type == TaskType.Sead && t.Link != 0).ToList())
+            {
+                if (!shown.Any(t => t.Id == sead.Link))
+                    continue;
+                shown.Remove(sead);
+                shown.Insert(shown.FindIndex(t => t.Id == sead.Link) + 1, sead);
+            }
+            return shown;
+        }
+
+        /// <summary>The type, marked if it is the SEAD of the row above.</summary>
+        public static string RowLabel(TaskView task, IList<TaskView> shown)
+        {
+            var paired = task.Type == TaskType.Sead && shown.Any(t => t.Id == task.Link);
+            return (paired ? "+" : "") + Label(task.Type);
         }
 
         /// <summary>Rearm and repair have chips of their own already.</summary>

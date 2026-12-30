@@ -81,5 +81,30 @@ namespace NOStrategicOverlay.Core.Tests
             Assert.Equal(OperationKind.Capture, marks[0].Kind);
             Assert.Equal("", marks[1].Value);
         }
+
+        [Fact]
+        public void A_sead_is_listed_under_what_it_covers_and_marked_as_its_pair()
+        {
+            var strike = Task(1, TaskType.Strike);
+            var sead = Task(3, TaskType.Sead);
+            strike.Link = 3;
+            sead.Link = 1;
+            var shown = BoardDisplay.Shown(Board(strike, Task(2), sead), 8);
+            Assert.Equal(new[] { 1, 3, 2 }, shown.Select(t => t.Id));
+            Assert.Equal("STRIKE", BoardDisplay.RowLabel(shown[0], shown));
+            Assert.Equal("+SEAD", BoardDisplay.RowLabel(shown[1], shown));
+            Assert.Equal("ATTACK", BoardDisplay.RowLabel(shown[2], shown));
+        }
+
+        [Fact]
+        public void A_sead_whose_pair_is_not_listed_stands_alone()
+        {
+            var sead = Task(3, TaskType.Sead);
+            sead.Link = 1;
+            var shown = BoardDisplay.Shown(Board(Task(2), sead), 8);
+            Assert.Equal(new[] { 2, 3 }, shown.Select(t => t.Id));
+            sead.Link = 0;
+            Assert.Equal("SEAD", BoardDisplay.RowLabel(sead, shown));
+        }
     }
 }

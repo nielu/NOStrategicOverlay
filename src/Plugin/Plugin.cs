@@ -82,7 +82,9 @@ namespace NOStrategicOverlay
             foreach (var size in new TaskBoardOptions().Rewards)
             {
                 TaskSizes[size.Key] = Config.Bind("Tasks", size.Key + "Reward", size.Value, new ConfigDescription(
-                    "Size of this task's reward: it pays 1.5 to 4.5 times this in score, shared",
+                    size.Key == TaskType.Sead
+                        ? "This task's reward, as a multiple of the reward of the strike it covers"
+                        : "Size of this task's reward: it pays 1.5 to 4.5 times this in score, shared",
                     new AcceptableValueRange<float>(0f, 20f)));
             }
 

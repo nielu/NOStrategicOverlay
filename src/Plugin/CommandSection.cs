@@ -131,7 +131,7 @@ namespace NOStrategicOverlay
                     var target = new GlobalPosition(task.Position.X, 0f, task.Position.Z);
                     var distance = aircraft == null ? null
                         : UnitConverter.DistanceReading(FastMath.Distance(aircraft.GlobalPosition(), target));
-                    row.Row.Name.text = BoardDisplay.Label(task.Type);
+                    row.Row.Name.text = BoardDisplay.RowLabel(task, tasks);
                     row.Row.Pos.text = Where(task.Name, task.TargetId, task.Position);
                     row.Row.Dist.text = BoardDisplay.Detail(task, distance);
                     row.Row.Target = target;

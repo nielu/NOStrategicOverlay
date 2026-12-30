@@ -39,11 +39,14 @@ namespace NOStrategicOverlay
         private readonly UnitIndex units;
         private readonly SideMemory memory;
         private readonly IntelOptions intel;
+        private readonly NuclearBlasts blasts;
         private readonly HashSet<Unit> waiting = new HashSet<Unit>();
 
         public TaskFacts(
-            FactionHQ hq, string side, SideMemory memory, IntelOptions intel, UnitIndex units, float now)
+            FactionHQ hq, string side, SideMemory memory, IntelOptions intel, UnitIndex units,
+            NuclearBlasts blasts, float now)
         {
+            this.blasts = blasts;
             this.intel = intel;
             this.units = units;
             this.memory = memory;
@@ -68,6 +71,7 @@ namespace NOStrategicOverlay
             Unit unit;
             if (!units.TryGet(id, out unit))
                 return fact;
+            fact.Nuked = blasts.Nuked(id);
             // The game object of a destroyed unit is removed in time.
             if (unit == null)
             {
