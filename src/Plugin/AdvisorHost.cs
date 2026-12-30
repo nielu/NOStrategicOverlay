@@ -31,6 +31,8 @@ namespace NOStrategicOverlay
         private const float SlowOrderSeconds = 0.5f;
         /// <summary>How often directed aircraft are looked at.</summary>
         private const float SteerSeconds = 1f;
+        /// <summary>How often the recording is brought up to date.</summary>
+        private const float TacviewSeconds = 1f;
         private const double SlowOrder = 10;
         /// <summary>After orders failed altogether.</summary>
         private const float RetryOrderSeconds = 60f;
@@ -86,7 +88,9 @@ namespace NOStrategicOverlay
         private float nextCheck;
         private float nextOrder;
         private float nextSteer;
+        private float nextTacview;
         private int nextSide;
+        private readonly TacviewLog tacview = new TacviewLog();
 
         /// <summary>Goes up whenever there is something new to show, or nothing any more.</summary>
         public int Version { get; private set; }
@@ -178,6 +182,7 @@ namespace NOStrategicOverlay
                 StepRoads();
                 StepOrders(now);
                 StepAircraft(now);
+                StepTacview(now);
                 if (now >= nextWatch)
                 {
                     nextWatch = now + WatchSeconds;
@@ -195,6 +200,7 @@ namespace NOStrategicOverlay
         /// <summary>The mod is going away: every vehicle gets back what it had.</summary>
         public void Shutdown()
         {
+            tacview.Forget();
             ReleaseOrders("shutting down");
             AirPilots.ReleaseAll(null, "shutting down");
         }
@@ -281,6 +287,14 @@ namespace NOStrategicOverlay
                     AirPilots.ReleaseAll(side.Air, "an error");
                 }
             }
+        }
+
+        private void StepTacview(float now)
+        {
+            if (now < nextTacview)
+                return;
+            nextTacview = now + TacviewSeconds;
+            tacview.Update(ticking, id => NameOf(id, null));
         }
 
         private void ReleaseOrders(string why)
@@ -431,6 +445,8 @@ namespace NOStrategicOverlay
             // The board closes a task once, so each is paid once.
             foreach (var result in results)
             {
+                if (result.Task.State == TaskState.Done)
+                    tacview.Completed(side.Name, result.Task);
                 var line = new List<string>();
                 if (side.Hq != null)
                 {
@@ -545,6 +561,9 @@ namespace NOStrategicOverlay
 
         private void Forget()
         {
+            // While the sides are still known.
+            tacview.Forget();
+            nextTacview = 0f;
             ReleaseOrders("mission or side changed");
             AirPilots.ReleaseAll(null, "mission or side changed");
             nextSteer = 0f;
@@ -719,6 +738,7 @@ namespace NOStrategicOverlay
             // Two plans missed and the game has its aircraft back.
             side.Air.Take(plan.Air, input.Air, Time.timeSinceLevelLoad, 2f * Plugin.AdvisorTickSeconds.Value);
             side.Plan = plan;
+            tacview.Planned(side.Name, plan, id => NameOf(id, null));
             UpdateTasks(side, plan);
             Version++;
 

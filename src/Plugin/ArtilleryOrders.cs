@@ -55,6 +55,16 @@ namespace NOStrategicOverlay
                 Areas.Remove(vehicle);
         }
 
+        /// <summary>The owner's artillery that is pointed somewhere and nobody else's.</summary>
+        public static IEnumerable<GroundVehicle> Under(GroundOrderRunner owner)
+        {
+            foreach (var pair in Areas)
+            {
+                if (pair.Value.Owner == owner && pair.Key != null && AdvisorReader.Free(pair.Key, true))
+                    yield return pair.Key;
+            }
+        }
+
         private static void Choosing(MobileArtilleryAI __instance, ref GlobalPosition targetPosition)
         {
             try

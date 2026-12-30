@@ -69,6 +69,22 @@ Bigger and more important tasks pay more.
 warheads and the target has been spotted. It is withdrawn, unpaid, if your own vehicles get within 3 km or the
 target becomes yours.
 
+## Seeing the commander's intent in Tacview
+
+When you host and the game is recording (Tacview), the recording also shows what each commander meant to do.
+Open the file in Tacview after the match. Boscali is violet and Primeva orange, as their units are.
+
+- **Markers** (waypoints) sit on each operation's target, labelled like `ATTACK Kuria GATHER 5/8`, and on the
+  place an attack gathers (`ASSEMBLY ATTACK Kuria`), with a lock line to the target. They go when the operation
+  ends, the assembly marker as soon as the group sets off.
+- **Unit labels** say what a vehicle or AI aircraft under orders is on: `ATTACK Kuria`, `GARRISON Kuria`,
+  `ARTILLERY Kuria`, `CAP Kuria`, or `PARK` for a vehicle sent back to a base.
+- **Bookmarks** on the timeline mark a new stance, a new main attack (or `attack called off`) and finished
+  tasks (`Boscali DONE ATTACK Kuria`).
+
+The recording shows both sides whatever `RevealAllWhenHost` says, so it is not one to share during a match.
+`[Commander] Tacview = false` turns all of this off.
+
 ## Settings
 
 In `BepInEx/config/com.noms.strategicoverlay.cfg` (the host's settings apply to the commander):
@@ -77,6 +93,7 @@ In `BepInEx/config/com.noms.strategicoverlay.cfg` (the host's settings apply to 
 |---|---|---|
 | `[Commander] GiveOrders` | true | Ground units follow the plan |
 | `[Commander] DirectAircraft` | true | The commander chooses and steers AI aircraft |
+| `[Commander] Tacview` | true | Writes the commanders' intent into the game's Tacview recording |
 | `[Commander] Personality` | Random | `Random`, `Balanced`, `Aggressive`, `Cautious` or `AirFocused`, applied at mission start; a fixed one applies to both sides |
 | `[Tasks] Enabled` | true | Task board completion and rewards |
 | `[Tasks] RewardMultiplier` | 1 | Scales every reward |

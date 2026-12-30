@@ -139,6 +139,12 @@ namespace NOStrategicOverlay
             return orders.Waiting(Read);
         }
 
+        /// <summary>The vehicles under orders now, each with its id in the plan.</summary>
+        public IEnumerable<KeyValuePair<string, GroundVehicle>> UnderOrders()
+        {
+            return tracked.Select(p => new KeyValuePair<string, GroundVehicle>(p.Key, p.Value.Vehicle));
+        }
+
         /// <summary>Lets go of the vehicles that are someone else's now, or stuck.</summary>
         public void Check()
         {

@@ -24,6 +24,7 @@ namespace NOStrategicOverlay
             public string Name;
             public string Key;
             public AirMissionKind Kind;
+            public string TargetId;
             public MapPoint Place;
             public GlobalPosition Point;
             public List<Unit> Members;
@@ -73,6 +74,7 @@ namespace NOStrategicOverlay
                     Plugin.Log.LogInfo(Tag + directed.Name + " takes " + mission.Key);
                 directed.Key = mission.Key;
                 directed.Kind = mission.Kind;
+                directed.TargetId = mission.TargetId;
                 directed.Place = mission.Position;
                 directed.Point = OnGround(mission.Position);
                 // Nothing seen before the order is to keep it from setting off.
@@ -130,6 +132,17 @@ namespace NOStrategicOverlay
                 Release(aircraft, "gone");
         }
 
+        /// <summary>The owner's aircraft under direction now, each with what it is on.</summary>
+        public static void Under(AirCommand owner, Action<Aircraft, AirMissionKind, string> visit)
+        {
+            foreach (var directed in Table.Values)
+            {
+                if (directed.Owner == owner && Time.timeSinceLevelLoad <= directed.Until
+                    && AiFlown(directed.Aircraft))
+                    visit(directed.Aircraft, directed.Kind, directed.TargetId);
+            }
+        }
+
         /// <summary>The direction of a unit, or null: the one question every patch asks.</summary>
         private static Directed For(Unit unit)
         {
@@ -152,7 +165,7 @@ namespace NOStrategicOverlay
             info.EnemyContact = false;
         }
 
-        private static GlobalPosition OnGround(MapPoint at)
+        internal static GlobalPosition OnGround(MapPoint at)
         {
             var point = new GlobalPosition(at.X, 0f, at.Z);
             RaycastHit hit;
