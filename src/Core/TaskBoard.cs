@@ -271,8 +271,8 @@ namespace NOStrategicOverlay.Core
                 var verdict = judge == null ? TaskVerdict.Unmet : judge(task);
                 var key = Key(task.Type, task.TargetId);
                 var present = planned.Contains(key);
-                // A nuclear target withdrawn for safety pays nothing, whatever has happened to it.
-                if ((verdict != TaskVerdict.Done || task.Type == TaskType.Nuke) && !present && plan.Decisions.Any(
+                // What has already been done is paid for, even if the same plan gives it up.
+                if (verdict != TaskVerdict.Done && !present && plan.Decisions.Any(
                     d => d.GivenUp && TypeOf(d.Kind) == task.Type && d.TargetId == task.TargetId))
                     verdict = TaskVerdict.Failed;
 

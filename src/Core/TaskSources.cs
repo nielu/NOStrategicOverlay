@@ -50,6 +50,8 @@ namespace NOStrategicOverlay.Core
                     return;
                 }
             }
+            // Rebuilt since a nuclear weapon took it, and now destroyed by something else.
+            dead.Remove(unitId);
         }
 
         public bool Nuked(string unitId)

@@ -240,18 +240,52 @@ namespace NOStrategicOverlay.Core.Tests
             board.Credit("p", RewardKind.Kill, "a", null, 1f, 5f);
             facts.Dead.Add("a");
             facts.Dead.Add("b");
+
+            var failed = Assert.Single(Update(Withdrawn(), 10f));
+
+            Assert.Equal(TaskState.Failed, failed.Task.State);
+            Assert.Empty(failed.Payouts);
+        }
+
+        [Fact]
+        public void A_nuclear_strike_that_destroyed_its_target_pays_although_withdrawn_in_the_same_plan()
+        {
+            Update(Plan(null, Op(OperationKind.Nuke, "works", "a", "b")), 0f);
+            board.Credit("p", RewardKind.Kill, "a", null, 1f, 5f);
+            foreach (var id in new[] { "a", "b" })
+            {
+                facts.Dead.Add(id);
+                facts.Nuked.Add(id);
+            }
+
+            var done = Assert.Single(Update(Withdrawn(), 10f));
+
+            Assert.Equal(TaskState.Done, done.Task.State);
+            Assert.Equal("p", done.Payouts.Single().Player);
+        }
+
+        [Fact]
+        public void A_target_nuked_and_then_taken_before_the_next_plan_is_done()
+        {
+            Update(Plan(null, Op(OperationKind.Nuke, "works", "a", "b")), 0f);
+            board.Credit("p", RewardKind.Kill, "a", null, 1f, 5f);
+            facts.Dead.Add("a");
             facts.Nuked.Add("a");
-            facts.Nuked.Add("b");
+            facts.Owners["works"] = "Blue";
+
+            var done = Assert.Single(Update(Plan(null), 10f));
+
+            Assert.Equal(TaskState.Done, done.Task.State);
+        }
+
+        private static Plan Withdrawn()
+        {
             var plan = Plan(null);
             plan.Decisions.Add(new Decision
             {
                 Kind = OperationKind.Nuke, TargetId = "works", Reason = "withdrawn for safety", GivenUp = true
             });
-
-            var failed = Assert.Single(Update(plan, 10f));
-
-            Assert.Equal(TaskState.Failed, failed.Task.State);
-            Assert.Empty(failed.Payouts);
+            return plan;
         }
 
         [Fact]

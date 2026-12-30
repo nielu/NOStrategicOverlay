@@ -1,0 +1,78 @@
+# AI Commander: short guide
+
+> Draft. The map overlay, the advisor and recon have been played. Multiplayer, rewards, ground orders and
+> everything involving aircraft (including SEAD and the nuclear strike) are **not yet proven in game**.
+
+## The basics
+
+Each side has its own AI commander. Both run on the host, with or without players.
+
+- **It reads the mission.** It works backwards from victory to find what has to be captured or destroyed.
+- **It knows only what its side has seen.** An unscouted base is not treated as empty, so recon matters.
+- **It picks a stance:** `ATTACK`, `HOLD` or `REBUILD`.
+- **It re-plans every 45 seconds** and tries not to change its mind without a good reason.
+
+### What it controls
+
+| | What it does | What it leaves alone |
+|---|---|---|
+| Ground vehicles | Gathers them before attacking, defends, scouts, parks spare ones off the runways | Vehicles a player ordered or delivered, mission-scripted or holding units |
+| Artillery | Points it at the main attack | Its driving, firing and rearming |
+| AI aircraft | Chooses what takes off (within your aircraft limit) and sends it on missions | Player aircraft. AI still dodges missiles and goes home when empty or low |
+
+**Your orders always win.** The commander never gives AI aircraft nuclear weapons.
+
+## Playing with it
+
+- **Task board:** map screen, `OBJ` tab, `COMMAND` section. Click a row to mark it on the map.
+- **Map chips:** the same tasks appear on the targets.
+- **Claiming** is optional. It tells others the task is covered. A claim lapses after 10 minutes if you do nothing.
+- **Everyone needs the mod** to see and claim tasks. Players without it can still join.
+
+### Rewards
+
+When a task is done you get XP and money, with a popup. The reward is shared by how much each player
+contributed. Claiming alone pays nothing, unless you flew to within 3 km of the task while holding the claim.
+Bigger and more important tasks pay more.
+
+## The tasks
+
+| Task | What to do | What to bring | Done when |
+|---|---|---|---|
+| `ATTACK` | Take a base | Troops or vehicles; APCs and IFVs capture best. Or clear the defenders | The base is yours |
+| `DEFEND` | Hold a base under threat | Anything that kills the attackers | The threat is destroyed or gone for 2 minutes, the base is still yours and at least one attacker died |
+| `STRIKE` | Destroy factories or a convoy | Bombs or missiles | All the listed targets are destroyed |
+| `DEAD` | Destroy air defences | Anti-radiation missiles or stand-off weapons | All the listed air defences are destroyed |
+| `SEAD` | Jam a radar site while the task above it is carried out | An aircraft with a jamming pod (not the self-protection ECM pod) | At least 20 seconds of jamming and the covered task succeeds |
+| `CAP` | Cover a threatened base | Air-to-air weapons | You shot down an aircraft near the base and the cover is no longer needed |
+| `RECON` | Look at an unscouted site | A fly-past or a recon missile | Your side has seen the site |
+| `REARM` | Resupply units out of ammo | Rearm truck or container | The waiting units are served |
+| `REPAIR` | Rebuild a damaged base | Repair vehicle | Nothing repairable is left broken |
+| `NUKE` | Destroy a high-value target | A nuclear weapon | At least half the targets are destroyed by it |
+
+**Linked tasks:** a `+SEAD` row sits under the task it covers. One player jams while another strikes.
+
+**About `NUKE`:** it only appears when the mission's escalation level allows nuclear weapons, your side has
+warheads and the target has been spotted. It is withdrawn, unpaid, if your own vehicles get within 3 km or the
+target becomes yours.
+
+## Settings
+
+In `BepInEx/config/com.noms.strategicoverlay.cfg` (the host's settings apply to the commander):
+
+| Setting | Default | Effect |
+|---|---|---|
+| `[Commander] GiveOrders` | true | Ground units follow the plan |
+| `[Commander] DirectAircraft` | true | The commander chooses and steers AI aircraft |
+| `[Tasks] Enabled` | true | Task board completion and rewards |
+| `[Tasks] RewardMultiplier` | 1 | Scales every reward |
+| `[Advisor] Enabled` | true | Turns the whole commander off |
+
+Keys: `F10` cycles map labels. `F11` writes the current plan to `BepInEx/LogOutput.log`.
+
+## Known limits
+
+- The commander does not choose which ground reinforcements spawn.
+- SEAD works only against radar air defences.
+- There are no timed strikes or holding orbits; linked tasks are coordinated only loosely.
+- If the host changes side, claims are reset.

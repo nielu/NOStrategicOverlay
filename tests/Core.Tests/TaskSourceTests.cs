@@ -35,6 +35,16 @@ namespace NOStrategicOverlay.Core.Tests
         }
 
         [Fact]
+        public void What_was_rebuilt_and_destroyed_without_one_is_not_nuked()
+        {
+            var blasts = new NuclearBlasts();
+            blasts.Add(At(0f), Yield, 100f);
+            blasts.Killed("a", At(0f), 100f);
+            blasts.Killed("a", At(0f), 2000f);
+            Assert.False(blasts.Nuked("a"));
+        }
+
+        [Fact]
         public void Clearing_forgets_blasts_and_the_dead()
         {
             var blasts = new NuclearBlasts();

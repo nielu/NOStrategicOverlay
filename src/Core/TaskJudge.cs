@@ -179,12 +179,13 @@ namespace NOStrategicOverlay.Core
         /// </summary>
         private TaskVerdict Nuclear(BoardTask task, IGameFacts facts)
         {
-            if (facts.Owner(task.TargetId) == facts.Side)
-                return TaskVerdict.Failed;
             var nuked = task.Members.Select(facts.Member)
                 .Count(m => m.State == MemberState.Destroyed && m.Nuked);
+            // Before asking whose it is: it may have been taken right after the strike.
             if (nuked > 0 && nuked >= task.Members.Count * options.NukeShare)
                 return TaskVerdict.Done;
+            if (facts.Owner(task.TargetId) == facts.Side)
+                return TaskVerdict.Failed;
             return !task.Untouched && Recent(task, facts) ? TaskVerdict.Waiting : TaskVerdict.Unmet;
         }
 
