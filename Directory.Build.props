@@ -1,0 +1,6 @@
+<Project>
+  <PropertyGroup>
+    <GameDir Condition="'$(GameDir)' == ''">G:\SteamLibrary\steamapps\common\Nuclear Option</GameDir>
+    <LangVersion>latest</LangVersion>
+  </PropertyGroup>
+</Project>
