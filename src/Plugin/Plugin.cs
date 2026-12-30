@@ -53,6 +53,8 @@ namespace NOStrategicOverlay
             LabelScale = Config.Bind("Labels", "LabelScale", 1f, new ConfigDescription(
                 "Size of tags and cards", new AcceptableValueRange<float>(0.5f, 3f)));
 
+            OrderExperiment.Bind(Config);
+
             // The overlay works without the patch, so a failure here must not stop the plugin.
             try
             {

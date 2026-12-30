@@ -41,6 +41,14 @@ namespace NOStrategicOverlay
             {
                 Report(e);
             }
+            try
+            {
+                OrderExperiment.Update();
+            }
+            catch (Exception e)
+            {
+                Report(e);
+            }
             // Apart from the labels, so that a failure in one does not stop the other.
             try
             {
