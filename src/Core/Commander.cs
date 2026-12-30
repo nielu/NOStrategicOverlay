@@ -48,6 +48,13 @@ namespace NOStrategicOverlay.Core
         private bool defending;
         /// <summary>The members of each enemy group seen moving at the last tick, by its name.</summary>
         private readonly Dictionary<string, HashSet<string>> convoys = new Dictionary<string, HashSet<string>>();
+        /// <summary>The groups of enemy air defences at the last tick, by name.</summary>
+        private readonly Dictionary<string, AirDefenceGroup> airDefences = new Dictionary<string, AirDefenceGroup>();
+        /// <summary>
+        /// Since when the main attack has been one suppression after another, time suspended left out, or null.
+        /// </summary>
+        private float? suppressingSince;
+        private float tickedAt;
         /// <summary>When there last was a main attack.</summary>
         private float? attackedAt;
 
@@ -75,6 +82,10 @@ namespace NOStrategicOverlay.Core
             Garrison(situation, plan, pool);
             Reserve(situation, plan, pool);
 
+            var clearing = Clearing();
+            Proposer.GroupAirDefences(
+                situation, airDefences,
+                clearing == null ? null : clearing.Key.Substring(clearing.Key.IndexOf(':') + 1));
             var attacks = Proposer.Attacks(situation, threats, convoys);
             MoveOn(situation, attacks, current);
             MoveOn(situation, attacks, suspended);
@@ -141,10 +152,20 @@ namespace NOStrategicOverlay.Core
                 UnderAir = winner.AirDefence < 1f,
                 Left = winner.Left || plan.MainAttack.Phase == Phase.Strike || plan.MainAttack.Phase == Phase.Take
             };
+            // Still the last tick's: what it waited since then does not count.
+            if (suspended != null && suppressingSince.HasValue)
+                suppressingSince += plan.Time - tickedAt;
+            tickedAt = plan.Time;
+            if (winner == null && held == null)
+                suppressingSince = null;
             suspended = held;
             drive = drives;
             if (winner != null)
+            {
                 attackedAt = plan.Time;
+                suppressingSince = winner.Kind == OperationKind.SuppressAirDefence
+                    ? suppressingSince ?? plan.Time : (float?)null;
+            }
             since = new Dictionary<string, float>();
             foreach (var operation in plan.Operations)
                 since[operation.Key] = operation.Since;
@@ -199,7 +220,7 @@ namespace NOStrategicOverlay.Core
         private static void MoveOn(Situation situation, List<Candidate> attacks, Running running)
         {
             if (running == null || running.For == null
-                || situation.Contacts.Any(c => OperationKind.SuppressAirDefence + ":" + c.Id == running.Key))
+                || situation.AirDefences.Any(g => OperationKind.SuppressAirDefence + ":" + g.Name == running.Key))
                 return;
             var next = attacks.FirstOrDefault(a => a.TargetId == running.For);
             // The bases no goal names are not proposed yet; they are all captures.
@@ -207,6 +228,14 @@ namespace NOStrategicOverlay.Core
                 : running.Opportunity ? OperationKind.Capture + ":" + running.For : null;
             running.For = null;
             running.Left = false;
+        }
+
+        /// <summary>The running or suspended operation that is a suppression, or null.</summary>
+        private Running Clearing()
+        {
+            if (suspended != null && suspended.For != null)
+                return suspended;
+            return current != null && current.For != null ? current : null;
         }
 
         /// <summary>
@@ -262,13 +291,17 @@ namespace NOStrategicOverlay.Core
         {
             var running = RunningAs(attack.Key) != null;
             var margin = options.AttackMargin;
-            attack.Share = running ? options.AbortShare : 1f;
+            // The side is committed to the target it is clearing the way to: no more is asked of it.
+            var clearing = Clearing();
+            var cleared = clearing != null && clearing.For == attack.TargetId
+                && attack.Kind != OperationKind.SuppressAirDefence;
+            attack.Share = running || cleared ? options.AbortShare : 1f;
             var possible = attack.Block == null && !Stale(situation, attack, options.MaxAttackSeconds);
             if (possible && !running)
             {
                 if (stance == Stance.Rebuild && attack.Defenders > 0f)
                     attack.Block = "rebuilding: only undefended targets";
-                else if (stance == Stance.Hold && situation.Input.Now - attackedAt.Value < options.Patience)
+                else if (stance == Stance.Hold && !cleared && situation.Input.Now - attackedAt.Value < options.Patience)
                     margin = options.DesiredMargin;
             }
             var open = attack.Block == null;
@@ -431,14 +464,15 @@ namespace NOStrategicOverlay.Core
             foreach (var attack in attacks)
                 Evaluate(situation, attack, pool);
 
-            var suppressions = Proposer.Suppressions(situation, attacks);
+            var clearing = Clearing();
+            var suppressions = Proposer.Suppressions(situation, attacks, clearing == null ? null : clearing.For);
             // A running attack does not turn back to a suppression that was once given up, nor, if it went
             // in under air defences, to one that has become affordable since.
             var running = attacks.FirstOrDefault(a => RunningAs(a.Key) != null);
             if (running != null)
             {
                 var underAir = RunningAs(running.Key).UnderAir;
-                var covering = Proposer.Covering(situation, running).Select(c => c.Id).ToList();
+                var covering = Proposer.Covering(situation, running).Select(g => g.Name).ToList();
                 foreach (var suppression in suppressions.Where(
                     s => covering.Contains(s.TargetId) && (underAir || givenUp.ContainsKey(s.Key))))
                     suppression.Block = "not now: " + running.Key + " goes in without it";
@@ -447,21 +481,31 @@ namespace NOStrategicOverlay.Core
                 Evaluate(situation, suppression, pool);
 
             var viable = new HashSet<string>(suppressions.Where(s => s.Block == null).Select(s => s.TargetId));
+            float road = 0f;
+            if (clearing != null)
+                drive.TryGetValue(clearing.Key, out road);
+            var overdue = suppressingSince.HasValue
+                && situation.Input.Now - suppressingSince.Value > options.MaxSuppressSeconds + road;
             foreach (var attack in attacks.Where(a => a.Block == null))
             {
                 var covering = Proposer.Covering(situation, attack).ToList();
                 if (covering.Count == 0)
                     continue;
-                var first = covering.FirstOrDefault(c => viable.Contains(c.Id));
+                var first = overdue ? null : covering.FirstOrDefault(g => viable.Contains(g.Name));
                 if (first != null)
                 {
-                    attack.Block = "under air defence: suppress " + first.Id + " first";
+                    attack.Block = "under air defence: suppress " + first.Name + " first";
                 }
                 else
                 {
                     attack.AirDefence = options.AirDefencePenalty;
                     Evaluate(situation, attack, pool);
                 }
+            }
+            if (overdue && attacks.Any(a => a.Block == null && a.AirDefence < 1f))
+            {
+                foreach (var suppression in suppressions.Where(s => s.Block == null))
+                    suppression.Block = "air defences have had long enough: the attack goes in under them";
             }
             return attacks.Concat(suppressions).ToList();
         }
@@ -474,6 +518,9 @@ namespace NOStrategicOverlay.Core
             // A suspended attack that can go on again comes before the one that stood in for it.
             var running = viable.FirstOrDefault(c => suspended != null && c.Key == suspended.Key)
                 ?? viable.FirstOrDefault(c => current != null && c.Key == current.Key);
+            // A suppression goes on to the end: it is not left for another group of air defences.
+            if (running != null && running.Kind == OperationKind.SuppressAirDefence)
+                viable.RemoveAll(c => c.Kind == OperationKind.SuppressAirDefence && c != running);
             if (running != null && viable[0].Score.Total <= running.Score.Total * options.KeepMargin)
                 return running;
             var near = viable.Where(c => c.Score.Total >= viable[0].Score.Total * options.NearEqual).ToList();
@@ -542,6 +589,9 @@ namespace NOStrategicOverlay.Core
                     Record(plan, candidate, Verdict.Lost, held.Key + " is suspended, not replaced");
                 else if (candidate == winner)
                     Record(plan, candidate, Verdict.Chosen, kept ? "main attack, kept" : "main attack");
+                else if (kept && winner.Kind == OperationKind.SuppressAirDefence
+                    && candidate.Kind == OperationKind.SuppressAirDefence)
+                    Record(plan, candidate, Verdict.Lost, "running " + winner.Key + " is finished first");
                 else if (kept)
                     Record(plan, candidate, Verdict.Lost, string.Format(
                         "running {0} is kept: not {1:0} % better", winner.Key, (options.KeepMargin - 1f) * 100f));

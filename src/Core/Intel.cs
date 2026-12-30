@@ -19,12 +19,17 @@ namespace NOStrategicOverlay.Core
         }
 
         /// <summary>
+        /// The anti-air rating from which a type is air defence. Below it are the guns of tanks and IFVs.
+        /// </summary>
+        private const float AirDefenceRating = 0.5f;
+
+        /// <summary>
         /// A unit type's strength. Radars and tractors are rated anti-air by the game but cannot shoot, so
-        /// anti-air counts only with a weapon that reaches aircraft.
+        /// anti-air counts only with a weapon that reaches aircraft, and only for air defence.
         /// </summary>
         public static Strength Of(float antiSurface, float antiAir, float antiAirRange, float capture)
         {
-            return new Strength(antiSurface, antiAirRange > 0f ? antiAir : 0f, capture);
+            return new Strength(antiSurface, antiAirRange > 0f && antiAir >= AirDefenceRating ? antiAir : 0f, capture);
         }
 
         public static Strength operator +(Strength a, Strength b)
@@ -108,7 +113,9 @@ namespace NOStrategicOverlay.Core
         public SiteKnowledge State;
         /// <summary>How fresh the knowledge is; unused if never scouted.</summary>
         public float Time;
-        /// <summary>An own unit has been near enough to see it, at some time.</summary>
+        /// <summary>
+        /// At some time an own unit has been near enough to see it, or two buildings there were sighted at once.
+        /// </summary>
         public bool Looked;
         /// <summary>Contacts known there, those that do not fight included.</summary>
         public int Contacts;
@@ -129,10 +136,15 @@ namespace NOStrategicOverlay.Core
         /// <summary>LastSeen of each contact when it was disproved.</summary>
         private readonly Dictionary<string, float> disproved = new Dictionary<string, float>();
 
+        /// <summary>Of the last reading, or null before the first.</summary>
+        private float? updated;
+
         public IEnumerable<Contact> Contacts { get { return contacts.Values; } }
 
         public void Update(float now, SideReading reading, IEnumerable<MissionSite> sites, IntelOptions options)
         {
+            var previous = updated;
+            updated = now;
             contacts.Clear();
             foreach (var contact in reading.Contacts.Where(c => c.Id != null))
             {
@@ -142,9 +154,26 @@ namespace NOStrategicOverlay.Core
 
             foreach (var site in sites.Where(s => s.Id != null))
             {
-                if (Observed(site.Position, options.LookRange, reading))
+                if (Observed(site.Position, options.LookRange, reading)
+                    || (previous.HasValue && SightedTwice(site, previous.Value, options)))
                     looked[site.Id] = now;
             }
+        }
+
+        /// <summary>
+        /// Two buildings at the site sighted since then, by whatever detected them: a recon missile, say. One
+        /// alone may be a chance sighting from far off, and vehicles may only be passing.
+        /// </summary>
+        private bool SightedTwice(MissionSite site, float since, IntelOptions options)
+        {
+            var radius = RadiusOf(site, options);
+            return contacts.Values.Count(c => c.Static && !c.Disproved && c.LastSeen > since && Sane.Contact(c)
+                && Within(c.Position, site.Position, radius)) >= 2;
+        }
+
+        private static float RadiusOf(MissionSite site, IntelOptions options)
+        {
+            return Sane.Number(site.Radius) ? Math.Max(options.SiteRadius, site.Radius) : options.SiteRadius;
         }
 
         private bool IsDisproved(Contact contact, float now, SideReading reading, IntelOptions options)
@@ -186,7 +215,7 @@ namespace NOStrategicOverlay.Core
                 report.State = SiteKnowledge.SeenEmpty;
                 report.Time = time;
             }
-            var radius = Sane.Number(site.Radius) ? Math.Max(options.SiteRadius, site.Radius) : options.SiteRadius;
+            var radius = RadiusOf(site, options);
             foreach (var contact in contacts.Values)
             {
                 if (contact.Disproved || !Sane.Contact(contact) || !Within(contact.Position, site.Position, radius))

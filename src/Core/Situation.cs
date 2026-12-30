@@ -53,6 +53,8 @@ namespace NOStrategicOverlay.Core
         public readonly List<Goal> Goals;
         public readonly List<Goal> EnemyGoals;
         public readonly List<SupportNeed> Needs;
+        /// <summary>Set once a tick by Proposer.GroupAirDefences.</summary>
+        public List<AirDefenceGroup> AirDefences = new List<AirDefenceGroup>();
         /// <summary>The vehicles the commander may send.</summary>
         public readonly List<OwnUnit> Commandable;
         /// <summary>Anti-armour of the average fighting vehicle: the unit that sizes are counted in.</summary>

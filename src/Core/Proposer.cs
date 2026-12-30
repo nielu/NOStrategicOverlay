@@ -43,9 +43,22 @@ namespace NOStrategicOverlay.Core
         public string Key { get { return Kind + ":" + TargetId; } }
     }
 
+    /// <summary>Enemy air defences side by side: one thing to suppress.</summary>
+    internal class AirDefenceGroup
+    {
+        /// <summary>The id of a member it has or had; the same while any member remains.</summary>
+        public string Name;
+        /// <summary>The middle of its members.</summary>
+        public MapPoint Position;
+        public List<Contact> Members;
+    }
+
     /// <summary>What could be done, from goals and what the side knows. No forces, no memory of past ticks.</summary>
     internal static class Proposer
     {
+        /// <summary>Tells apart a group named after a contact that left a group of the same name.</summary>
+        public const char NameSuffix = '+';
+
         /// <summary>Capture, Strike and Interdict.</summary>
         /// <param name="threats">Contacts that a defence answers: not also convoys.</param>
         public static List<Candidate> Attacks(
@@ -326,42 +339,99 @@ namespace NOStrategicOverlay.Core
         }
 
         /// <summary>
-        /// One suppression per known air defence that covers an attack from outside it, or with a long
+        /// Puts the known air defences into groups. Those of the last tick come first, so that they keep their
+        /// names while a member remains, each around where most of its members still are.
+        /// </summary>
+        /// <param name="groups">The groups of the last tick, replaced by those of this one.</param>
+        /// <param name="first">The group that has first call on its members, or null.</param>
+        public static void GroupAirDefences(
+            Situation situation, Dictionary<string, AirDefenceGroup> groups, string first)
+        {
+            var radius = situation.Input.Intel.SiteRadius;
+            var free = situation.Contacts.Where(c => c.Strength.AntiAir > 0f && c.AirRange > 0f).ToList();
+            var found = new List<AirDefenceGroup>();
+            Func<Contact, Contact, bool> together = (a, b) => a == b
+                || ((a.Class == UnitClass.Ship) == (b.Class == UnitClass.Ship)
+                    && Situation.Distance(a.Position, b.Position) <= radius);
+            Action<string, Contact> add = (name, seed) =>
+            {
+                var members = free.Where(c => together(seed, c)).ToList();
+                free.RemoveAll(members.Contains);
+                found.Add(new AirDefenceGroup
+                {
+                    Name = name, Members = members,
+                    Position = new MapPoint(members.Average(c => c.Position.X), members.Average(c => c.Position.Z))
+                });
+            };
+
+            foreach (var known in groups.OrderByDescending(g => g.Key == first)
+                .ThenBy(g => g.Key, StringComparer.Ordinal))
+            {
+                var members = new HashSet<string>(known.Value.Members.Select(c => c.Id));
+                var left = free.Where(c => members.Contains(c.Id)).ToList();
+                var seed = left.OrderByDescending(c => left.Count(other => together(c, other)))
+                    .ThenBy(c => Situation.Distance(c.Position, known.Value.Position))
+                    .FirstOrDefault();
+                if (seed != null)
+                    add(known.Key, seed);
+            }
+            // Every turn takes its seed out, so this ends.
+            while (free.Count > 0)
+            {
+                var seed = free[0];
+                var name = seed.Id;
+                // The group that was named after it may live on without it.
+                while (groups.ContainsKey(name) || found.Any(g => g.Name == name))
+                    name += NameSuffix;
+                add(name, seed);
+            }
+
+            groups.Clear();
+            foreach (var group in found)
+                groups.Add(group.Name, group);
+            situation.AirDefences = found.OrderByDescending(g => g.Name == first)
+                .ThenBy(g => g.Name, StringComparer.Ordinal).ToList();
+        }
+
+        /// <summary>
+        /// One suppression per group of air defences that covers an attack from outside it, or with a long
         /// reach; short-ranged ones at the target are part of its defence. For the most valuable target.
         /// </summary>
-        public static List<Candidate> Suppressions(Situation situation, List<Candidate> attacks)
+        /// <param name="first">The target of the running suppression, kept while its group covers it, or null.</param>
+        public static List<Candidate> Suppressions(Situation situation, List<Candidate> attacks, string first)
         {
             var found = new List<Candidate>();
             foreach (var attack in attacks.Where(a => a.Block == null)
-                .OrderByDescending(a => a.Value).ThenBy(a => a.Key, StringComparer.Ordinal))
+                .OrderByDescending(a => a.TargetId == first).ThenByDescending(a => a.Value)
+                .ThenBy(a => a.Key, StringComparer.Ordinal))
             {
-                foreach (var cover in Covering(situation, attack))
+                foreach (var group in Covering(situation, attack))
                 {
-                    if (found.Any(f => f.TargetId == cover.Id))
+                    if (found.Any(f => f.TargetId == group.Name))
                         continue;
+                    var position = group.Position;
                     found.Add(new Candidate
                     {
-                        Kind = OperationKind.SuppressAirDefence, TargetId = cover.Id, For = attack.TargetId,
-                        Position = cover.Position, Radius = situation.Input.Intel.SiteRadius, Value = attack.Value,
-                        Defenders = situation.Defenders(cover.Position, situation.Input.Intel.SiteRadius),
-                        Information = 0.5f + 0.5f * SideMemory.Confidence(cover, situation.Input.Now, situation.Input.Intel),
-                        Block = cover.Class == UnitClass.Ship ? "ground units cannot attack ships" : null
+                        Kind = OperationKind.SuppressAirDefence, TargetId = group.Name, For = attack.TargetId,
+                        Position = position, Radius = situation.Input.Intel.SiteRadius, Value = attack.Value,
+                        Defenders = situation.Defenders(position, situation.Input.Intel.SiteRadius),
+                        Information = 0.5f + 0.5f * situation.Freshness(group.Members),
+                        Block = group.Members.All(c => c.Class == UnitClass.Ship)
+                            ? "ground units cannot attack ships" : null
                     });
                 }
             }
             return found;
         }
 
-        public static IEnumerable<Contact> Covering(Situation situation, Candidate attack)
+        /// <summary>The groups with a member that covers the attack's target.</summary>
+        public static IEnumerable<AirDefenceGroup> Covering(Situation situation, Candidate attack)
         {
-            foreach (var circle in situation.Input.Geography.Covering(attack.Position)
-                .OrderBy(c => c.ContactId, StringComparer.Ordinal))
-            {
-                var contact = situation.Contacts.FirstOrDefault(c => c.Id == circle.ContactId);
-                if (contact != null && (circle.Radius >= situation.Options.LongAirRange
-                    || Situation.Distance(contact.Position, attack.Position) > attack.Radius))
-                    yield return contact;
-            }
+            var covering = new HashSet<string>(situation.Input.Geography.Covering(attack.Position)
+                .Where(c => c.Radius >= situation.Options.LongAirRange
+                    || Situation.Distance(c.Centre, attack.Position) > attack.Radius)
+                .Select(c => c.ContactId));
+            return situation.AirDefences.Where(g => g.Members.Any(c => covering.Contains(c.Id)));
         }
 
         /// <summary>

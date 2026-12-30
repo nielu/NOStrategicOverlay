@@ -188,7 +188,7 @@ namespace NOStrategicOverlay.Core
             switch (kind)
             {
                 case OperationKind.Capture: return "ATTACK";
-                case OperationKind.SuppressAirDefence: return "AIR DEF";
+                case OperationKind.SuppressAirDefence: return "DEAD";
                 default: return kind.ToString().ToUpperInvariant();
             }
         }

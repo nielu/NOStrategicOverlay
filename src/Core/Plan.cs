@@ -172,6 +172,11 @@ namespace NOStrategicOverlay.Core
         public float SuspendLimit = 600f;
         public float MaxAttackSeconds = 1800f;
         public float MaxReconSeconds = 600f;
+        /// <summary>
+        /// This long on one air defence after another, and the drive to the current one, and an attack that
+        /// can goes in under them.
+        /// </summary>
+        public float MaxSuppressSeconds = 1800f;
         /// <summary>This long without an attack and a holding side settles for AttackMargin.</summary>
         public float Patience = 600f;
         public int MaxRecon = 2;

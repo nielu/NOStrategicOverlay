@@ -85,6 +85,12 @@ plan about every `TickSeconds`. **It gives no orders and changes nothing in the 
 - **OBJ tab:** a **Command** section above Logistics with the stance (`ATTACK`, `HOLD`, `REBUILD`) and
   up to 5 operations: kind, target, phase and vehicles assigned/needed. The main attack is always among
   them. Click a row to mark the target; click the header to collapse it.
+- **DEAD:** destroy the air defences that cover a target before attacking it. Vehicles with a gun but a
+  low anti-air rating (tanks, IFVs) are not air defences. Air defences side by side are one target, which
+  is finished before another is started; after half an hour of one after another, plus the drive, the
+  attack goes in under them.
+- **Scouting:** a site counts as looked at when a unit of yours has been within 4 km, or two enemy
+  buildings there were spotted at once by anything, a recon missile included.
 - **Map:** a teal chip on the target's tag, and a tag of its own for an assembly point or a target away
   from any site. Rearm and repair have no extra chip.
 - **Which side:** your own. With `RevealAllWhenHost = true` both, the other one prefixed with its name.

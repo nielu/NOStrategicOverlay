@@ -142,7 +142,8 @@ namespace NOStrategicOverlay
                 name = "Factory";
             else if (id.StartsWith(SupportNeeds.FieldPrefix, StringComparison.Ordinal))
                 name = "Field";
-            else if (!unitNames.TryGetValue(id, out name))
+            // A group of air defences named after a unit may end in '+'.
+            else if (!unitNames.TryGetValue(id.TrimEnd('+'), out name))
                 name = id;
             var map = SceneSingleton<DynamicMap>.i;
             if (!position.HasValue || map == null || map.gridLabels == null)

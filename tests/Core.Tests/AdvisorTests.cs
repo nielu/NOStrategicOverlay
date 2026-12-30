@@ -222,7 +222,7 @@ namespace NOStrategicOverlay.Core.Tests
             Assert.Equal("GATHER 3/5", PlanView.State(Op(OperationKind.Capture, "a", 3, 5)));
             Assert.Equal("GATHER", PlanView.State(Op(OperationKind.Rearm, "a")));
             Assert.Equal("ATTACK", PlanView.Label(OperationKind.Capture));
-            Assert.Equal("AIR DEF", PlanView.Label(OperationKind.SuppressAirDefence));
+            Assert.Equal("DEAD", PlanView.Label(OperationKind.SuppressAirDefence));
         }
 
         [Fact]

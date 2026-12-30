@@ -247,6 +247,94 @@ namespace NOStrategicOverlay.Core.Tests
             Assert.Equal(3f, sam.Capture);
         }
 
+        private static Contact Harmless(string id, float x = 0f, float lastSeen = 0f)
+        {
+            var contact = Enemy(id, x, lastSeen, UnitClass.Building);
+            contact.Strength = new Strength(0f, 0f, 0f);
+            return contact;
+        }
+
+        /// <summary>A read at 0 with nothing, then one at 45 with these, and no own unit anywhere.</summary>
+        private static SiteReport Sighted(params Contact[] contacts)
+        {
+            var memory = Seeing(0f, Reading(), Site());
+            memory.Update(45f, Reading(contacts), new[] { Site() }, Options);
+            return memory.Report(Site(), 45f, Options);
+        }
+
+        [Fact]
+        public void Site_TwoFreshSightingsThereAreALookAtIt()
+        {
+            var report = Sighted(Harmless("a", lastSeen: 30f), Harmless("b", 1900f, 45f));
+
+            Assert.True(report.Looked);
+            Assert.Equal(SiteKnowledge.SeenEmpty, report.State);
+            Assert.Equal(45f, report.Time);
+        }
+
+        [Fact]
+        public void Site_OneFreshSightingIsNotALookAtIt()
+        {
+            var report = Sighted(Harmless("a", lastSeen: 30f), Harmless("far", 2100f, 30f));
+
+            Assert.False(report.Looked);
+            Assert.Equal(SiteKnowledge.NeverScouted, report.State);
+        }
+
+        [Fact]
+        public void Site_SightingsFromBeforeTheLastReadAreNotFresh()
+        {
+            var memory = Seeing(45f, Reading(), Site());
+            memory.Update(90f, Reading(Harmless("a", lastSeen: 45f), Harmless("b", lastSeen: 80f)), new[] { Site() }, Options);
+
+            Assert.False(memory.Report(Site(), 90f, Options).Looked);
+        }
+
+        [Fact]
+        public void Site_TheFirstReadHasNoFreshSightings()
+        {
+            var report = Seeing(10f, Reading(Harmless("a", lastSeen: 9f), Harmless("b", lastSeen: 9f)), Site())
+                .Report(Site(), 10f, Options);
+
+            Assert.False(report.Looked);
+        }
+
+        [Fact]
+        public void Site_SightedFromAfarWithCombatStrengthReadsAsDefended()
+        {
+            var report = Sighted(
+                Enemy("a", lastSeen: 30f, kind: UnitClass.Building), Harmless("b", lastSeen: 30f));
+
+            Assert.True(report.Looked);
+            Assert.Equal(SiteKnowledge.Seen, report.State);
+            Assert.Equal(1f, report.Forces.AntiArmour);
+        }
+
+        /// <summary>Vehicles only pass through: seeing them says nothing of what else is there.</summary>
+        [Fact]
+        public void Site_VehiclesSightedThereAndGoneDoNotMakeItEmpty()
+        {
+            var memory = Seeing(0f, Reading(), Site());
+            memory.Update(45f, Reading(Enemy("a", lastSeen: 45f), Enemy("b", lastSeen: 45f)), new[] { Site() }, Options);
+            memory.Update(
+                90f, Reading(Enemy("a", 8000f, 90f), Enemy("b", 8000f, 90f)), new[] { Site() }, Options);
+
+            var report = memory.Report(Site(), 90f, Options);
+            Assert.False(report.Looked);
+            Assert.Equal(SiteKnowledge.NeverScouted, report.State);
+        }
+
+        [Theory]
+        [InlineData(0.1f, 0f)]
+        [InlineData(0.2f, 0f)]
+        [InlineData(0.46f, 0f)]
+        [InlineData(0.5f, 0.5f)]
+        [InlineData(1f, 1f)]
+        public void Strength_AntiAirNeedsAnAirDefenceRating(float rating, float counted)
+        {
+            Assert.Equal(counted, Strength.Of(1f, rating, 4000f, 0f).AntiAir);
+        }
+
         [Fact]
         public void Site_EnemiesThatLeftAnUnvisitedSiteDoNotMakeItEmpty()
         {
