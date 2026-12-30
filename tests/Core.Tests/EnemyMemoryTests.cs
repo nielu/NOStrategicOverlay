@@ -1,0 +1,258 @@
+using System.Collections.Generic;
+using System.Linq;
+using NOStrategicOverlay.Core;
+using Xunit;
+
+namespace NOStrategicOverlay.Core.Tests
+{
+    public class EnemyMemoryTests
+    {
+        private static readonly IntelOptions Options = new IntelOptions();
+
+        private static MissionSite Site(string id = "Kuria", float x = 0f)
+        {
+            return new MissionSite { Id = id, Position = new MapPoint(x, 0f) };
+        }
+
+        private static Contact Enemy(
+            string id, float x = 0f, float lastSeen = 0f, UnitClass kind = UnitClass.Vehicle, float antiArmour = 1f)
+        {
+            return new Contact
+            {
+                Id = id,
+                Class = kind,
+                Position = new MapPoint(x, 0f),
+                LastSeen = lastSeen,
+                Strength = new Strength(antiArmour, 0.5f, 3f)
+            };
+        }
+
+        private static SideReading Reading(params Contact[] contacts)
+        {
+            return new SideReading { Contacts = contacts.ToList() };
+        }
+
+        private static SideReading Observer(float x, params Contact[] contacts)
+        {
+            var reading = Reading(contacts);
+            reading.Units.Add(new OwnUnit { Id = "own", Class = UnitClass.Aircraft, Position = new MapPoint(x, 0f) });
+            return reading;
+        }
+
+        private static SideMemory Seeing(float now, SideReading reading, params MissionSite[] sites)
+        {
+            var memory = new SideMemory();
+            memory.Update(now, reading, sites, Options);
+            return memory;
+        }
+
+        [Fact]
+        public void Confidence_HalvesAfterThreeMinutesForVehicles()
+        {
+            Assert.Equal(1f, SideMemory.Confidence(Enemy("a", lastSeen: 100f), 100f, Options), 3);
+            Assert.Equal(0.5f, SideMemory.Confidence(Enemy("a", lastSeen: 100f), 280f, Options), 3);
+            Assert.Equal(0.25f, SideMemory.Confidence(Enemy("a", lastSeen: 100f), 460f, Options), 3);
+        }
+
+        [Fact]
+        public void Confidence_HalvesAfterThirtyMinutesForBuildings()
+        {
+            var building = Enemy("a", kind: UnitClass.Building);
+            Assert.True(building.Static);
+            Assert.Equal(0.5f, SideMemory.Confidence(building, 1800f, Options), 3);
+        }
+
+        [Fact]
+        public void Confidence_NeverAboveOne()
+        {
+            Assert.Equal(1f, SideMemory.Confidence(Enemy("a", lastSeen: 10f), 5f, Options), 3);
+        }
+
+        [Fact]
+        public void Contact_GoneFromTheDatabaseIsForgotten()
+        {
+            var memory = Seeing(0f, Reading(Enemy("a"), Enemy("b")));
+            memory.Update(45f, Reading(Enemy("b")), new MissionSite[0], Options);
+            Assert.Equal("b", memory.Contacts.Single().Id);
+        }
+
+        [Fact]
+        public void Site_NeverScouted_WithNothingKnownAndNobodyNear()
+        {
+            var report = Seeing(10f, Observer(4100f), Site()).Report(Site(), 10f, Options);
+            Assert.Equal(SiteKnowledge.NeverScouted, report.State);
+        }
+
+        [Fact]
+        public void Site_SeenEmpty_RemembersWhenItWasLookedAt()
+        {
+            var memory = Seeing(10f, Observer(3900f), Site());
+            memory.Update(55f, Observer(9000f), new[] { Site() }, Options);
+
+            var report = memory.Report(Site(), 100f, Options);
+            Assert.Equal(SiteKnowledge.SeenEmpty, report.State);
+            Assert.Equal(10f, report.Time);
+            Assert.Equal(0f, report.Forces.AntiArmour);
+        }
+
+        [Fact]
+        public void Site_Seen_SumsTheContactsAroundIt()
+        {
+            var reading = Reading(Enemy("a", 500f, 20f), Enemy("b", -1900f, 40f), Enemy("far", 2100f, 90f));
+            var report = Seeing(100f, reading, Site()).Report(Site(), 100f, Options);
+
+            Assert.Equal(SiteKnowledge.Seen, report.State);
+            Assert.Equal(2f, report.Forces.AntiArmour);
+            Assert.Equal(1f, report.Forces.AntiAir);
+            Assert.Equal(6f, report.Forces.Capture);
+            Assert.Equal(40f, report.Time);
+            Assert.Equal(SideMemory.Confidence(Enemy("b", lastSeen: 40f), 100f, Options), report.Confidence, 3);
+        }
+
+        [Fact]
+        public void Site_Seen_IsAsFreshAsALaterLook()
+        {
+            var report = Seeing(100f, Observer(0f, Enemy("a", lastSeen: 20f)), Site()).Report(Site(), 100f, Options);
+            Assert.Equal(SiteKnowledge.Seen, report.State);
+            Assert.Equal(100f, report.Time);
+        }
+
+        private static SideReading Observer(float x, UnitClass observer, params Contact[] contacts)
+        {
+            var reading = Reading(contacts);
+            reading.Units.Add(new OwnUnit { Id = "own", Class = observer, Position = new MapPoint(x, 0f) });
+            return reading;
+        }
+
+        [Theory]
+        [InlineData(UnitClass.Vehicle, true)]
+        [InlineData(UnitClass.Artillery, true)]
+        [InlineData(UnitClass.Ship, true)]
+        [InlineData(UnitClass.Aircraft, true)]
+        [InlineData(UnitClass.Building, false)]
+        public void Site_IsLookedAtByUnitsThatMove(UnitClass observer, bool looked)
+        {
+            var report = Seeing(10f, Observer(0f, observer), Site()).Report(Site(), 10f, Options);
+            Assert.Equal(looked, report.Looked);
+        }
+
+        [Fact]
+        public void Site_ContactsWithoutCombatStrengthDoNotScoutIt()
+        {
+            var factory = Enemy("f", kind: UnitClass.Building);
+            factory.Strength = new Strength(0f, 0f, 2f);
+            var report = Seeing(0f, Reading(factory), Site()).Report(Site(), 0f, Options);
+
+            Assert.Equal(SiteKnowledge.NeverScouted, report.State);
+            Assert.Equal(1, report.Contacts);
+        }
+
+        [Fact]
+        public void Site_LookedAtWithOnlyHarmlessContactsIsUndefended()
+        {
+            var factory = Enemy("f", kind: UnitClass.Building);
+            factory.Strength = new Strength(0f, 0f, 0f);
+            var report = Seeing(30f, Observer(3000f, factory), Site()).Report(Site(), 30f, Options);
+
+            Assert.Equal(SiteKnowledge.SeenEmpty, report.State);
+            Assert.Equal(30f, report.Time);
+            Assert.Equal(1, report.Contacts);
+        }
+
+        [Fact]
+        public void Site_AntiAirAloneIsCombatStrength()
+        {
+            var sam = Enemy("s");
+            sam.Strength = new Strength(0f, 1f, 0f);
+            var report = Seeing(0f, Reading(sam), Site()).Report(Site(), 0f, Options);
+            Assert.Equal(SiteKnowledge.Seen, report.State);
+        }
+
+        [Fact]
+        public void Site_ArtilleryIsNotAmongItsForces()
+        {
+            var gun = Enemy("g", kind: UnitClass.Artillery);
+            var report = Seeing(0f, Reading(gun), Site()).Report(Site(), 0f, Options);
+
+            Assert.Equal(SiteKnowledge.NeverScouted, report.State);
+            Assert.Equal(0f, report.Forces.AntiArmour);
+            Assert.Equal(1, report.Contacts);
+        }
+
+        [Fact]
+        public void Site_ReachesAsFarAsItsCaptureRadius()
+        {
+            var site = Site();
+            site.Radius = 3000f;
+            var report = Seeing(0f, Reading(Enemy("a", 2900f)), site).Report(site, 0f, Options);
+            Assert.Equal(SiteKnowledge.Seen, report.State);
+        }
+
+        [Fact]
+        public void Site_IsNeverSmallerThanTheDefaultRadius()
+        {
+            var site = Site();
+            site.Radius = 500f;
+            var report = Seeing(0f, Reading(Enemy("a", 1900f)), site).Report(site, 0f, Options);
+            Assert.Equal(SiteKnowledge.Seen, report.State);
+        }
+
+        [Fact]
+        public void Site_ReportsForcesInFullAndWeightedByConfidence()
+        {
+            var reading = Reading(Enemy("a", lastSeen: 180f), Enemy("b", lastSeen: 0f));
+            var report = Seeing(180f, reading, Site()).Report(Site(), 180f, Options);
+
+            Assert.Equal(2f, report.Forces.AntiArmour, 3);
+            Assert.Equal(1.5f, report.Weighted.AntiArmour, 3);
+            Assert.Equal(4.5f, report.Weighted.Capture, 3);
+        }
+
+        [Theory]
+        [InlineData(120f, 1900f, UnitClass.Vehicle, true)]
+        [InlineData(119f, 1900f, UnitClass.Vehicle, false)]
+        [InlineData(120f, 2100f, UnitClass.Vehicle, false)]
+        [InlineData(120f, 1900f, UnitClass.Building, false)]
+        public void Contact_StaleAndNotFoundWhereItWasIsDisproved(
+            float now, float observerAt, UnitClass enemy, bool disproved)
+        {
+            var reading = Observer(observerAt, UnitClass.Vehicle, Enemy("a", kind: enemy));
+            var memory = Seeing(now, reading, Site());
+
+            Assert.Equal(disproved, memory.Contacts.Single().Disproved);
+            var report = memory.Report(Site(), now, Options);
+            Assert.Equal(disproved ? SiteKnowledge.SeenEmpty : SiteKnowledge.Seen, report.State);
+            Assert.Equal(disproved ? 0 : 1, report.Contacts);
+        }
+
+        [Fact]
+        public void Contact_StaysDisprovedUntilSeenAgain()
+        {
+            var memory = Seeing(200f, Observer(0f, Enemy("a")), Site());
+            memory.Update(245f, Reading(Enemy("a")), new[] { Site() }, Options);
+            Assert.True(memory.Contacts.Single().Disproved);
+
+            memory.Update(290f, Reading(Enemy("a", lastSeen: 280f)), new[] { Site() }, Options);
+            Assert.False(memory.Contacts.Single().Disproved);
+            Assert.Equal(SiteKnowledge.Seen, memory.Report(Site(), 290f, Options).State);
+        }
+
+        [Fact]
+        public void Strength_AntiAirNeedsAWeaponThatReachesAircraft()
+        {
+            Assert.Equal(0f, Strength.Of(0f, 1f, 0f, 2f).AntiAir);
+            var sam = Strength.Of(0.1f, 0.7f, 8000f, 3f);
+            Assert.Equal(0.7f, sam.AntiAir);
+            Assert.Equal(0.1f, sam.AntiArmour);
+            Assert.Equal(3f, sam.Capture);
+        }
+
+        [Fact]
+        public void Site_EnemiesThatLeftAnUnvisitedSiteDoNotMakeItEmpty()
+        {
+            var memory = Seeing(0f, Reading(Enemy("a")), Site());
+            memory.Update(45f, Reading(Enemy("a", 20000f, 45f)), new[] { Site() }, Options);
+            Assert.Equal(SiteKnowledge.NeverScouted, memory.Report(Site(), 45f, Options).State);
+        }
+    }
+}

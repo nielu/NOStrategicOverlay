@@ -1,0 +1,210 @@
+using System;
+using System.Collections.Generic;
+
+namespace NOStrategicOverlay.Core
+{
+    /// <summary>What units can do, not how many there are.</summary>
+    public struct Strength
+    {
+        public float AntiArmour;
+        public float AntiAir;
+        public float Capture;
+
+        public Strength(float antiArmour, float antiAir, float capture)
+        {
+            AntiArmour = antiArmour;
+            AntiAir = antiAir;
+            Capture = capture;
+        }
+
+        /// <summary>
+        /// A unit type's strength. Radars and tractors are rated anti-air by the game but cannot shoot, so
+        /// anti-air counts only with a weapon that reaches aircraft.
+        /// </summary>
+        public static Strength Of(float antiSurface, float antiAir, float antiAirRange, float capture)
+        {
+            return new Strength(antiSurface, antiAirRange > 0f ? antiAir : 0f, capture);
+        }
+
+        public static Strength operator +(Strength a, Strength b)
+        {
+            return new Strength(a.AntiArmour + b.AntiArmour, a.AntiAir + b.AntiAir, a.Capture + b.Capture);
+        }
+
+        public static Strength operator *(Strength a, float by)
+        {
+            return new Strength(a.AntiArmour * by, a.AntiAir * by, a.Capture * by);
+        }
+
+        /// <summary>Can shoot at something, ground or air.</summary>
+        public bool Fights { get { return AntiArmour > 0f || AntiAir > 0f; } }
+    }
+
+    /// <summary>
+    /// Artillery, missile launchers included, is a ground vehicle but not front-line strength.
+    /// </summary>
+    public enum UnitClass { Vehicle, Ship, Building, Aircraft, Artillery }
+
+    /// <summary>An enemy unit as a side last saw it.</summary>
+    public class Contact
+    {
+        /// <summary>The unit's name in the mission, as goals and sites use it, or else its number.</summary>
+        public string Id;
+        public UnitClass Class;
+        public Strength Strength;
+        public MapPoint Position;
+        /// <summary>Seconds, on the clock of the reading.</summary>
+        public float LastSeen;
+        /// <summary>Looked for where it was and not found; set by SideMemory until it is seen again.</summary>
+        public bool Disproved;
+        public bool Static { get { return Class == UnitClass.Building; } }
+    }
+
+    public class OwnUnit
+    {
+        public string Id;
+        public UnitClass Class;
+        public Strength Strength;
+        public MapPoint Position;
+    }
+
+    /// <summary>What one side has at one moment: its tracking database and its own units.</summary>
+    public class SideReading
+    {
+        /// <summary>The whole database: a contact that is not here any more has been destroyed.</summary>
+        public List<Contact> Contacts = new List<Contact>();
+        public List<OwnUnit> Units = new List<OwnUnit>();
+    }
+
+    public class IntelOptions
+    {
+        /// <summary>A site counts as looked at when an own unit has been this close (metres).</summary>
+        public float LookRange = 4000f;
+        /// <summary>Contacts this close to a site are at it, or within its own radius if larger (metres).</summary>
+        public float SiteRadius = 2000f;
+        public float MobileHalfLife = 180f;
+        public float StaticHalfLife = 1800f;
+        /// <summary>
+        /// Seconds unseen after which a mobile contact is disproved by an own unit coming within half the
+        /// look range of where it was.
+        /// </summary>
+        public float DisproveAfter = 120f;
+    }
+
+    /// <summary>
+    /// SeenEmpty is the only state in which a site may be taken for undefended: looked at, and nothing
+    /// that fights known there.
+    /// </summary>
+    public enum SiteKnowledge { NeverScouted, SeenEmpty, Seen }
+
+    public struct SiteReport
+    {
+        public SiteKnowledge State;
+        /// <summary>How fresh the knowledge is; unused if never scouted.</summary>
+        public float Time;
+        /// <summary>An own unit has been near enough to see it, at some time.</summary>
+        public bool Looked;
+        /// <summary>Contacts known there, those that do not fight included.</summary>
+        public int Contacts;
+        /// <summary>Everything known to be there but artillery, however old.</summary>
+        public Strength Forces;
+        /// <summary>The same, each contact counted by its confidence.</summary>
+        public Strength Weighted;
+        /// <summary>Of the freshest contact that fights, 0 to 1.</summary>
+        public float Confidence;
+    }
+
+    /// <summary>What one side knows about the other. One per side and mission.</summary>
+    public class SideMemory
+    {
+        private readonly Dictionary<string, Contact> contacts = new Dictionary<string, Contact>();
+        /// <summary>When each site was last looked at.</summary>
+        private readonly Dictionary<string, float> looked = new Dictionary<string, float>();
+        /// <summary>LastSeen of each contact when it was disproved.</summary>
+        private readonly Dictionary<string, float> disproved = new Dictionary<string, float>();
+
+        public IEnumerable<Contact> Contacts { get { return contacts.Values; } }
+
+        public void Update(float now, SideReading reading, IEnumerable<MissionSite> sites, IntelOptions options)
+        {
+            contacts.Clear();
+            foreach (var contact in reading.Contacts)
+            {
+                contacts[contact.Id] = contact;
+                contact.Disproved = IsDisproved(contact, now, reading, options);
+            }
+
+            foreach (var site in sites)
+            {
+                if (Observed(site.Position, options.LookRange, reading))
+                    looked[site.Id] = now;
+            }
+        }
+
+        private bool IsDisproved(Contact contact, float now, SideReading reading, IntelOptions options)
+        {
+            float lastSeen;
+            if (disproved.TryGetValue(contact.Id, out lastSeen) && contact.LastSeen <= lastSeen)
+                return true;
+            if (contact.Static || now - contact.LastSeen < options.DisproveAfter
+                || !Observed(contact.Position, options.LookRange / 2f, reading))
+                return false;
+            disproved[contact.Id] = contact.LastSeen;
+            return true;
+        }
+
+        /// <summary>Buildings do not count: only what can go and look.</summary>
+        private static bool Observed(MapPoint position, float range, SideReading reading)
+        {
+            foreach (var unit in reading.Units)
+            {
+                if (unit.Class != UnitClass.Building && Within(unit.Position, position, range))
+                    return true;
+            }
+            return false;
+        }
+
+        public static float Confidence(Contact contact, float now, IntelOptions options)
+        {
+            var halfLife = contact.Static ? options.StaticHalfLife : options.MobileHalfLife;
+            return (float)Math.Pow(0.5, Math.Max(0f, now - contact.LastSeen) / halfLife);
+        }
+
+        public SiteReport Report(MissionSite site, float now, IntelOptions options)
+        {
+            var report = new SiteReport();
+            float time;
+            report.Looked = looked.TryGetValue(site.Id, out time);
+            if (report.Looked)
+            {
+                report.State = SiteKnowledge.SeenEmpty;
+                report.Time = time;
+            }
+            var radius = Math.Max(options.SiteRadius, site.Radius);
+            foreach (var contact in contacts.Values)
+            {
+                if (contact.Disproved || !Within(contact.Position, site.Position, radius))
+                    continue;
+                report.Contacts++;
+                if (contact.Class == UnitClass.Artillery)
+                    continue;
+                var confidence = Confidence(contact, now, options);
+                report.Forces += contact.Strength;
+                report.Weighted += contact.Strength * confidence;
+                if (!contact.Strength.Fights)
+                    continue;
+                report.State = SiteKnowledge.Seen;
+                report.Time = Math.Max(report.Time, contact.LastSeen);
+                report.Confidence = Math.Max(report.Confidence, confidence);
+            }
+            return report;
+        }
+
+        private static bool Within(MapPoint a, MapPoint b, float range)
+        {
+            var x = a.X - b.X;
+            var z = a.Z - b.Z;
+            return x * x + z * z <= range * range;
+        }
+    }
+}

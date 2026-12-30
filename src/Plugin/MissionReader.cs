@@ -450,7 +450,8 @@ namespace NOStrategicOverlay
                     Kind = SiteKind.Airbase,
                     Owner = airbase.CurrentHQ == null ? "" : airbase.CurrentHQ.faction.factionName,
                     Capturable = airbase.SavedAirbase.Capturable,
-                    Position = ToPoint(airbase.center.GlobalPosition())
+                    Position = ToPoint(airbase.center.GlobalPosition()),
+                    Radius = airbase.GetRadius()
                 });
             }
         }

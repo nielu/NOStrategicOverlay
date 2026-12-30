@@ -66,6 +66,8 @@ namespace NOStrategicOverlay.Core
         public string Owner = "";
         public bool Capturable;
         public MapPoint Position;
+        /// <summary>The capture radius in metres, 0 for a site that has none.</summary>
+        public float Radius;
         /// <summary>Factions that are tracking it; only factories need it.</summary>
         public List<string> KnownTo = new List<string>();
     }

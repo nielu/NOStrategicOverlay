@@ -1,0 +1,131 @@
+using System;
+using System.Collections.Generic;
+using NOStrategicOverlay.Core;
+using UnityEngine;
+
+namespace NOStrategicOverlay
+{
+    /// <summary>
+    /// Reads what one side knows, on the host: its tracking database and its own units. Never the position
+    /// or state of an enemy unit as it is now. LastSeen is in Time.timeSinceLevelLoad, so "now" must be too.
+    /// </summary>
+    internal static class IntelReader
+    {
+        private static readonly HashSet<string> Logged = new HashSet<string>();
+
+        public static bool TryRead(FactionHQ hq, out SideReading reading)
+        {
+            reading = null;
+            if (!GameReader.IsHost || !MissionManager.IsRunning || hq == null)
+                return false;
+
+            reading = new SideReading();
+            ReadContacts(reading, hq);
+            ReadOwnUnits(reading, hq);
+            return true;
+        }
+
+        private static void ReadContacts(SideReading reading, FactionHQ hq)
+        {
+            foreach (var info in hq.trackingDatabase.Values)
+            {
+                try
+                {
+                    // Destroyed units are taken out of the database; this covers one on its way out.
+                    Unit unit;
+                    if (!info.TryGetUnit(out unit) || unit == null || unit.disabled || unit.definition == null)
+                        continue;
+                    UnitClass kind;
+                    if (unit.NetworkHQ == null || unit.NetworkHQ == hq || !TryClass(unit, out kind)
+                        || kind == UnitClass.Aircraft)
+                        continue;
+                    reading.Contacts.Add(new Contact
+                    {
+                        Id = IdOf(unit),
+                        Class = kind,
+                        // The type's strength: the live one may have changed since it was seen.
+                        Strength = StrengthOf(unit, unit.definition.captureStrength),
+                        Position = ToPoint(info.lastKnownPosition),
+                        LastSeen = info.lastSpottedTime
+                    });
+                }
+                catch (Exception e)
+                {
+                    LogOnce(e);
+                }
+            }
+        }
+
+        private static void ReadOwnUnits(SideReading reading, FactionHQ hq)
+        {
+            foreach (var unit in UnitRegistry.allUnits)
+            {
+                try
+                {
+                    UnitClass kind;
+                    if (unit == null || unit.disabled || unit.definition == null || unit.NetworkHQ != hq
+                        || !TryClass(unit, out kind))
+                        continue;
+                    reading.Units.Add(new OwnUnit
+                    {
+                        Id = IdOf(unit),
+                        Class = kind,
+                        Strength = StrengthOf(unit, unit.CaptureStrength),
+                        Position = ToPoint(unit.GlobalPosition())
+                    });
+                }
+                catch (Exception e)
+                {
+                    LogOnce(e);
+                }
+            }
+        }
+
+        /// <summary>False for what a ground war does not count: missiles, pilots, containers, scenery.</summary>
+        private static bool TryClass(Unit unit, out UnitClass kind)
+        {
+            kind = UnitClass.Vehicle;
+            if (unit is GroundVehicle)
+            {
+                // Artillery and missile launchers.
+                var vehicle = unit.definition as VehicleDefinition;
+                if (vehicle != null && vehicle.vehicleType == VehicleType.ART)
+                    kind = UnitClass.Artillery;
+                return true;
+            }
+            if (unit is Ship)
+                kind = UnitClass.Ship;
+            else if (unit is Building)
+                kind = UnitClass.Building;
+            else if (unit is Aircraft)
+                kind = UnitClass.Aircraft;
+            else
+                return false;
+            return true;
+        }
+
+        /// <summary>The same as MissionReader's sites and targets.</summary>
+        private static string IdOf(Unit unit)
+        {
+            return string.IsNullOrEmpty(unit.UniqueName) ? unit.persistentID.ToString() : unit.UniqueName;
+        }
+
+        /// <summary>The weapon range is the type's, so asking the unit tells nothing about its present state.</summary>
+        private static Strength StrengthOf(Unit unit, float capture)
+        {
+            var role = unit.definition.roleIdentity;
+            return Strength.Of(role.antiSurface, role.antiAir, unit.GetMaxRangeAntiAir(), Mathf.Max(0f, capture));
+        }
+
+        private static void LogOnce(Exception e)
+        {
+            if (Logged.Add(e.Message))
+                Plugin.Log.LogWarning("A unit was left out of the advisor's picture: " + e);
+        }
+
+        private static MapPoint ToPoint(GlobalPosition position)
+        {
+            return new MapPoint(position.x, position.z);
+        }
+    }
+}
