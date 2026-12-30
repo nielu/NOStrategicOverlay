@@ -42,6 +42,20 @@ namespace NOStrategicOverlay.Core.Tests
             public float AirRange;
             public bool Holding;
             public float Damage;
+            public bool Radar;
+        }
+
+        /// <summary>An AI aircraft: flies to its mission, acts on it a few times and lands.</summary>
+        public class Plane
+        {
+            public string Id;
+            public AirCapability Can;
+            public MapPoint Position;
+            public int Stores = 3;
+            public string SpawnedFor;
+            public string Mission;
+            /// <summary>Times it has been taken off a mission that went on.</summary>
+            public int Moves;
         }
 
         public class Base
@@ -68,6 +82,13 @@ namespace NOStrategicOverlay.Core.Tests
             /// <summary>Used with GameOrders.</summary>
             public readonly GroundOrders Orders = new GroundOrders(new OrderOptions());
             public readonly List<Plan> Plans = new List<Plan>();
+            public readonly List<Plane> Planes = new List<Plane>();
+            public int Airframes = 20;
+            public int Sorties;
+            public int ShotDown;
+            public int Landed;
+            /// <summary>Times an aircraft was taken off one mission for another, over all of them.</summary>
+            public int Moves;
         }
 
         public readonly List<Base> Bases = new List<Base>();
@@ -82,6 +103,8 @@ namespace NOStrategicOverlay.Core.Tests
         /// the enemy as the game has it, instead of every idle one pulling back.
         /// </summary>
         public bool GameOrders;
+        /// <summary>Both commanders direct aircraft, may use nuclear weapons and have warheads.</summary>
+        public bool AirPower;
         /// <summary>
         /// Where no order can end: as in the game, one that would is moved back toward the vehicle.
         /// </summary>
@@ -178,7 +201,8 @@ namespace NOStrategicOverlay.Core.Tests
             Units.Add(new Unit
             {
                 Id = faction.Substring(0, 1) + "sam" + number, Faction = faction, Class = UnitClass.Vehicle,
-                Strength = new Strength(0f, 1f, 0f), Position = new MapPoint(x, z), AirRange = 10000f, Holding = true
+                Strength = new Strength(0f, 1f, 0f), Position = new MapPoint(x, z), AirRange = 10000f, Holding = true,
+                Radar = true
             });
         }
 
@@ -237,6 +261,11 @@ namespace NOStrategicOverlay.Core.Tests
             foreach (var side in Sides)
                 Move(side);
             Fight();
+            if (AirPower)
+            {
+                foreach (var side in Sides)
+                    Fly(side);
+            }
             Take();
             Reinforce();
             Judge();
@@ -262,7 +291,7 @@ namespace NOStrategicOverlay.Core.Tests
                 side.Tracked[unit.Id] = new Contact
                 {
                     Id = unit.Id, Class = unit.Class, Strength = unit.Strength, Position = unit.Position,
-                    AirRange = unit.AirRange, GroundRange = unit.Strength.AntiArmour > 0f ? Range : 0f, LastSeen = Now
+                    AirRange = unit.AirRange, Radar = unit.Radar, GroundRange = unit.Strength.AntiArmour > 0f ? Range : 0f, LastSeen = Now
                 };
                 var site = Bases.FirstOrDefault(b => b.Site.Id == unit.Id);
                 if (site != null && !site.Site.KnownTo.Contains(side.Name))
@@ -283,7 +312,8 @@ namespace NOStrategicOverlay.Core.Tests
                 EnemyGoals = GoalSolver.For(graph, side.Enemy), Sites = graph.Sites, Memory = side.Memory,
                 Units = own, Busy = new HashSet<string>(Units.Where(u => u.Holding).Select(u => u.Id)),
                 Geography = side.Geography, Distances = new Straight(), Intel = intel,
-                Waiting = GameOrders ? side.Orders.Waiting(Reader(side)) : new Dictionary<string, string>()
+                Waiting = GameOrders ? side.Orders.Waiting(Reader(side)) : new Dictionary<string, string>(),
+                Air = AirPower ? Force(side) : null, NuclearAllowed = AirPower, Warheads = AirPower ? 2 : 0
             });
             side.Plans.Add(side.Plan);
         }
@@ -298,6 +328,137 @@ namespace NOStrategicOverlay.Core.Tests
                     ? new UnitState { Position = unit.Position, Free = !unit.Holding, Speed = 0f }
                     : (UnitState?)null;
             };
+        }
+
+        private static readonly AirCapability[] Planes =
+        {
+            AirCapability.AntiAir, AirCapability.AntiSurface | AirCapability.AntiArmour, AirCapability.AntiRadar,
+            AirCapability.Jam | AirCapability.AntiRadar, AirCapability.Troops
+        };
+
+        private AirForce Force(Side side)
+        {
+            var force = new AirForce { Limit = 6, Supply = side.Airframes, Reserve = 2 };
+            foreach (var can in Planes)
+            {
+                var type = new AircraftType { Id = can.ToString(), Speed = 200f };
+                type.Loadouts.Add(new AirLoadout { Id = "l", Can = can });
+                force.Types.Add(type);
+            }
+            force.Flying = side.Planes.Select(p => new AirUnit
+            {
+                Id = p.Id, Can = p.Can, Position = p.Position, Spent = p.Stores <= 0, SpawnedFor = p.SpawnedFor
+            }).ToList();
+            return force;
+        }
+
+        /// <summary>
+        /// Spawns what the plan asks for, flies everything 9 km, and lets those that have arrived do their
+        /// mission. Enemy air defences shoot at them, half as well while being jammed.
+        /// </summary>
+        private void Fly(Side side)
+        {
+            var home = Bases.Where(b => b.Site.Kind == SiteKind.Airbase && b.Site.Owner == side.Name)
+                .OrderBy(b => b.Site.Id == side.Capital ? 0 : 1).FirstOrDefault();
+            if (home == null)
+                return;
+            foreach (var spawn in side.Plan.Air.Spawns)
+            {
+                number++;
+                side.Airframes--;
+                side.Sorties++;
+                side.Planes.Add(new Plane
+                {
+                    Id = "p" + number, Position = home.Site.Position, SpawnedFor = spawn.MissionKey,
+                    Can = (AirCapability)Enum.Parse(typeof(AirCapability), spawn.Type)
+                });
+            }
+            if (Ticks % 4 == 3)
+                side.Airframes++;
+
+            var missions = side.Plan.Air.Missions;
+            foreach (var plane in side.Planes.ToList())
+            {
+                var mission = missions.FirstOrDefault(m => m.Aircraft.Contains(plane.Id))
+                    ?? missions.FirstOrDefault(m => m.Key == plane.SpawnedFor && plane.Mission == null);
+                // Only off a mission that goes on: moving on from a finished one is as it should be.
+                if (mission != null && plane.Mission != null && plane.Mission != mission.Key
+                    && missions.Any(m => m.Key == plane.Mission))
+                {
+                    plane.Moves++;
+                    side.Moves++;
+                }
+                plane.Mission = mission == null ? plane.Mission : mission.Key;
+                // With nothing to do it burns its fuel.
+                if (mission == null)
+                    plane.Stores--;
+                var to = plane.Stores <= 0 || mission == null ? home.Site.Position : mission.Position;
+                plane.Position = Towards(plane.Position, to, 9000f);
+                if (plane.Stores <= 0 && Distance(plane.Position, home.Site.Position) < 1f)
+                {
+                    side.Planes.Remove(plane);
+                    side.Airframes++;
+                    side.Landed++;
+                    continue;
+                }
+                if (mission != null && plane.Stores > 0 && Distance(plane.Position, mission.Position) < 1f)
+                    Act(side, plane, mission);
+                if (Shot(side, plane))
+                {
+                    side.Planes.Remove(plane);
+                    side.ShotDown++;
+                }
+            }
+        }
+
+        private void Act(Side side, Plane plane, AirMission mission)
+        {
+            plane.Stores--;
+            var near = Units.Where(u => u.Faction == side.Enemy && Distance(u.Position, mission.Position) <= 3000f)
+                .ToList();
+            switch (mission.Kind)
+            {
+                case AirMissionKind.Strike:
+                case AirMissionKind.Dead:
+                    var targets = mission.Kind == AirMissionKind.Dead ? near.Where(u => u.AirRange > 0f).ToList() : near;
+                    if (targets.Count > 0)
+                        Hurt(targets[random.Next(targets.Count)], 0.35f);
+                    break;
+                case AirMissionKind.Cap:
+                    var other = Of(side.Enemy);
+                    var foe = other.Planes.FirstOrDefault(p => Distance(p.Position, mission.Position) <= 10000f);
+                    if (foe != null && random.NextDouble() < 0.3)
+                    {
+                        other.Planes.Remove(foe);
+                        other.ShotDown++;
+                    }
+                    break;
+                case AirMissionKind.Transport:
+                    Vehicles(side.Name, 1, mission.Position.X, mission.Position.Z);
+                    plane.Stores = 0;
+                    break;
+            }
+        }
+
+        private bool Shot(Side side, Plane plane)
+        {
+            var jammers = side.Planes.Where(p => (p.Can & AirCapability.Jam) != 0 && p.Mission != null
+                && p.Mission.StartsWith("Sead:", StringComparison.Ordinal)).ToList();
+            foreach (var sam in Units.Where(u => u.Faction == side.Enemy && u.AirRange > 0f
+                && Distance(u.Position, plane.Position) <= u.AirRange))
+            {
+                var chance = jammers.Any(j => Distance(j.Position, sam.Position) <= 15000f) ? 0.05 : 0.1;
+                if (random.NextDouble() < chance)
+                    return true;
+            }
+            return false;
+        }
+
+        private static MapPoint Towards(MapPoint from, MapPoint to, float step)
+        {
+            var length = Distance(from, to);
+            return length <= step ? to
+                : new MapPoint(from.X + (to.X - from.X) * step / length, from.Z + (to.Z - from.Z) * step / length);
         }
 
         private void MoveAsInGame(Side side)
@@ -393,15 +554,30 @@ namespace NOStrategicOverlay.Core.Tests
             }
             foreach (var hit in hits)
                 hit.Key.Damage += hit.Value;
-            foreach (var dead in Units.Where(u => u.Damage >= (u.Class == UnitClass.Building ? 2f : 1f)).ToList())
-            {
-                Units.Remove(dead);
-                // A destroyed factory is no longer a site, as in the plugin's reading.
-                Bases.RemoveAll(b => b.Site.Kind == SiteKind.FactorySite && b.Site.Id == dead.Id);
-                Losses++;
-                foreach (var side in Sides)
-                    side.Tracked.Remove(dead.Id);
-            }
+            foreach (var dead in Units.Where(u => u.Damage >= Toughness(u)).ToList())
+                Destroy(dead);
+        }
+
+        private static float Toughness(Unit unit)
+        {
+            return unit.Class == UnitClass.Building ? 2f : 1f;
+        }
+
+        private void Hurt(Unit unit, float damage)
+        {
+            unit.Damage += damage;
+            if (unit.Damage >= Toughness(unit))
+                Destroy(unit);
+        }
+
+        private void Destroy(Unit dead)
+        {
+            Units.Remove(dead);
+            // A destroyed factory is no longer a site, as in the plugin's reading.
+            Bases.RemoveAll(b => b.Site.Kind == SiteKind.FactorySite && b.Site.Id == dead.Id);
+            Losses++;
+            foreach (var side in Sides)
+                side.Tracked.Remove(dead.Id);
         }
 
         private void Take()

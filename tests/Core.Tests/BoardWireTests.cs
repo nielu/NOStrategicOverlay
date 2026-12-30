@@ -173,7 +173,7 @@ namespace NOStrategicOverlay.Core.Tests
         public void Another_wire_version_is_told_apart_from_garbage()
         {
             var client = new BoardClient();
-            Assert.Equal(PollResult.VersionMismatch, client.Receive("nso3|5|="));
+            Assert.Equal(PollResult.VersionMismatch, client.Receive("nso4|5|="));
             Assert.Equal(PollResult.Invalid, client.Receive("nso|5|="));
             Assert.Equal(PollResult.Invalid, client.Receive("Unknown command"));
         }
@@ -191,8 +191,8 @@ namespace NOStrategicOverlay.Core.Tests
 
             var garbage = new[]
             {
-                "nso2|", "nso2|x|=", "nso2|1|0|0|1|0", "nso2|1|5|1|1|0", "nso2|1|0|1000000|1|0", "nso2|1|0|1|9|0",
-                "nso2|1|0|1|1|5", reply.Replace("|1|", "|x|"), reply.Replace("-12346", "NaN"),
+                "nso3|", "nso3|x|=", "nso3|1|0|0|1|0", "nso3|1|5|1|1|0", "nso3|1|0|1000000|1|0", "nso3|1|0|1|9|0",
+                "nso3|1|0|1|1|5", reply.Replace("|1|", "|x|"), reply.Replace("-12346", "NaN"),
                 reply.Replace("-12346", "1e99"), reply + "\n" + reply, new string('|', 100000),
                 "nso99999999999999999999|"
             };
@@ -200,7 +200,7 @@ namespace NOStrategicOverlay.Core.Tests
                 Assert.NotEqual(PollResult.Updated, new BoardClient().Receive(text));
 
             var random = new Random(1);
-            const string Alphabet = "nso2|=!.\n%-0123456789eENaNIn ";
+            const string Alphabet = "nso3|=!.\n%-0123456789eENaNIn ";
             for (var i = 0; i < 3000; i++)
             {
                 var text = new StringBuilder(reply);

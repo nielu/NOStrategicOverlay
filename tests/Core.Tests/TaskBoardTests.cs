@@ -285,12 +285,12 @@ namespace NOStrategicOverlay.Core.Tests
             world.EnemyCapture("home", 1f);
             var enemies = new List<Contact> { world.Enemy("t0", 4000f), world.Enemy("t1", 4000f) };
             Follow(world, 0f);
-            var task = Task("home");
+            var task = board.Live.Single(t => t.Type == TaskType.Defend);
 
             world.Units.Clear();
             enemies.ForEach(e => e.LastSeen = 45f);
             Follow(world, 45f);
-            Assert.Same(task, Task("home"));
+            Assert.Same(task, board.Live.Single(t => t.Type == TaskType.Defend));
             Assert.Equal(0, task.Assigned);
 
             // And one that never had vehicles is put up too.

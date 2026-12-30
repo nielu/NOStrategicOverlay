@@ -32,6 +32,7 @@ namespace NOStrategicOverlay.Core
         private readonly PlannerOptions options;
         private readonly StanceOptions stanceOptions;
         private readonly Random random;
+        private readonly AirPlanner air;
         private Stance stance = Stance.Hold;
 
         /// <summary>When each operation of the last tick was first chosen.</summary>
@@ -67,6 +68,8 @@ namespace NOStrategicOverlay.Core
             this.options = options;
             this.stanceOptions = stanceOptions;
             random = new Random(seed);
+            // Its own numbers, so that aircraft do not change what the ground forces do.
+            air = new AirPlanner(new Random(seed ^ 0x5a5a));
         }
 
         public Plan Tick(PlannerInput input)
@@ -132,6 +135,7 @@ namespace NOStrategicOverlay.Core
 
             Explain(plan, candidates, winner, kept, held);
             Remember(plan, winner, held, recons);
+            plan.Air = air.Plan(situation, plan);
             return plan;
         }
 

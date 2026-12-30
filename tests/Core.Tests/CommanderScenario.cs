@@ -27,6 +27,9 @@ namespace NOStrategicOverlay.Core.Tests
         public readonly PlannerOptions Options = new PlannerOptions();
         private Commander commander;
         public int Seed = 1;
+        public AirForce Air;
+        public bool NuclearAllowed;
+        public int Warheads;
 
         public MissionSite Site(string id, string owner, float x, float z = 0f, SiteKind kind = SiteKind.Airbase)
         {
@@ -111,6 +114,7 @@ namespace NOStrategicOverlay.Core.Tests
             {
                 Faction = "Blue", Now = now, Goals = Goals, EnemyGoals = EnemyGoals, Sites = Sites,
                 Memory = Memory, Units = Units, Busy = Busy, Needs = Needs, Intel = intel, Waiting = Waiting,
+                Air = Air, NuclearAllowed = NuclearAllowed, Warheads = Warheads,
                 Geography = Geography.Build(
                     "Blue", Units, Memory.Contacts, Sites, now, intel, new GeographyOptions()),
                 Distances = new Straight()

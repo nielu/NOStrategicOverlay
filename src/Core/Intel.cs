@@ -62,6 +62,8 @@ namespace NOStrategicOverlay.Core
         /// <summary>Metres the type's weapons reach ground units and aircraft, 0 for none.</summary>
         public float GroundRange;
         public float AirRange;
+        /// <summary>It has a radar, so it can be jammed.</summary>
+        public bool Radar;
         /// <summary>Seconds, on the clock of the reading.</summary>
         public float LastSeen;
         /// <summary>Looked for where it was and not found; set by SideMemory until it is seen again.</summary>

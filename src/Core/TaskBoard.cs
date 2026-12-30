@@ -5,7 +5,7 @@ using System.Linq;
 namespace NOStrategicOverlay.Core
 {
     // The numbers of both enums are on the wire.
-    public enum TaskType { Capture, Defend, Strike, Dead, Recon, Rearm, Repair }
+    public enum TaskType { Capture, Defend, Strike, Dead, Recon, Rearm, Repair, Cap, Sead, Nuke }
 
     public enum TaskState { Open, Claimed, Done, Failed }
 
@@ -26,11 +26,15 @@ namespace NOStrategicOverlay.Core
         public float ClaimSeconds = 600f;
         /// <summary>How long a done or failed task stays on view.</summary>
         public float LingerSeconds = 30f;
+        /// <summary>A SEAD task is done only after this much jamming.</summary>
+        public float JamSeconds = 20f;
         /// <summary>Size of each type's reward, before the goal's value.</summary>
         public Dictionary<TaskType, float> Rewards = new Dictionary<TaskType, float>
         {
             { TaskType.Capture, 3f }, { TaskType.Defend, 2f }, { TaskType.Strike, 2f }, { TaskType.Dead, 2.5f },
-            { TaskType.Recon, 1f }, { TaskType.Rearm, 1f }, { TaskType.Repair, 1f }
+            { TaskType.Recon, 1f }, { TaskType.Rearm, 1f }, { TaskType.Repair, 1f }, { TaskType.Cap, 1.5f },
+            // A SEAD task's is times the reward of what it covers, not times the goal's value.
+            { TaskType.Sead, 1f }, { TaskType.Nuke, 4f }
         };
     }
 
@@ -52,6 +56,8 @@ namespace NOStrategicOverlay.Core
         public float Reward { get; internal set; }
         /// <summary>When it was put up.</summary>
         public float Since { get; internal set; }
+        /// <summary>The id of the task it is paired with, 0 if none: a SEAD and the strike it covers.</summary>
+        public int Link { get; internal set; }
         public IReadOnlyCollection<string> Claimants { get { return Claims; } }
 
         internal readonly SortedSet<string> Claims = new SortedSet<string>(StringComparer.Ordinal);
@@ -117,6 +123,7 @@ namespace NOStrategicOverlay.Core
         public int Needed;
         public float Reward;
         public int Claims;
+        public int Link;
         /// <summary>This player is one of the claimants.</summary>
         public bool Mine;
     }
@@ -178,19 +185,41 @@ namespace NOStrategicOverlay.Core
 
             var planned = new HashSet<string>(StringComparer.Ordinal);
             var rearming = new Dictionary<string, KeyValuePair<Operation, int>>(StringComparer.Ordinal);
-            // Defences come before everything else, with vehicles or without.
-            var operations = plan.Operations.Concat(plan.Unmanned)
-                .OrderBy(o => o.Kind == OperationKind.Defend ? 0 : 1).ToList();
+            // Defences come before everything else, with vehicles or without; then the main attack and what
+            // only players can do. A SEAD comes after what it covers.
+            var ground = plan.Operations.Concat(plan.Unmanned).ToList();
+            var operations = ground.Where(o => o.Kind == OperationKind.Defend)
+                .Concat(ground.Where(o => o == plan.MainAttack))
+                .Concat(plan.Air.Tasks)
+                .Concat(ground.Where(o => o.Kind != OperationKind.Defend && o != plan.MainAttack)).ToList();
+            var active = new Dictionary<string, BoardTask>(StringComparer.Ordinal);
+            var wanted = new HashSet<BoardTask>();
             for (var i = 0; i < operations.Count; i++)
             {
                 var operation = operations[i];
                 var type = TypeOf(operation.Kind);
                 var key = Key(type, operation.TargetId);
-                if (!planned.Add(key))
+                BoardTask covers = null;
+                if (type == TaskType.Sead
+                    && (operation.Link == null || !active.TryGetValue(operation.Link, out covers)))
+                    continue;
+                // A SEAD task is its air defence and what it covers: one group may serve two strikes.
+                if (!planned.Add(covers == null ? key : key + ":" + covers.Id))
                     continue;
                 if (type == TaskType.Rearm)
                     rearming[key] = new KeyValuePair<Operation, int>(operation, i);
-                var task = Find(type, operation.TargetId);
+                var task = covers == null ? Find(type, operation.TargetId) : null;
+                if (covers != null)
+                {
+                    var sead = live.FirstOrDefault(t => t.Type == TaskType.Sead && t.Link == covers.Id);
+                    if (sead != null && sead.TargetId == operation.TargetId)
+                        task = sead;
+                    // The one somebody is on is not given up for another air defence.
+                    else if (sead != null && !sead.Untouched)
+                        continue;
+                    else if (sead != null)
+                        live.Remove(sead);
+                }
                 if (task == null)
                 {
                     task = new BoardTask { Type = type, TargetId = operation.TargetId, Since = now };
@@ -209,6 +238,12 @@ namespace NOStrategicOverlay.Core
                 else
                 {
                     Describe(task, operation, i, name, now);
+                }
+                active[operation.Key] = task;
+                if (covers != null)
+                {
+                    Pair(task, covers);
+                    wanted.Add(task);
                 }
             }
             // These keep their tasks but put none up.
@@ -230,12 +265,14 @@ namespace NOStrategicOverlay.Core
             Expire(now);
 
             var results = new List<TaskResult>();
-            foreach (var task in live.ToList())
+            // SEAD tasks go by what they cover, below.
+            foreach (var task in live.Where(t => t.Type != TaskType.Sead).ToList())
             {
                 var verdict = judge == null ? TaskVerdict.Unmet : judge(task);
                 var key = Key(task.Type, task.TargetId);
                 var present = planned.Contains(key);
-                if (verdict != TaskVerdict.Done && !present && plan.Decisions.Any(
+                // A nuclear target withdrawn for safety pays nothing, whatever has happened to it.
+                if ((verdict != TaskVerdict.Done || task.Type == TaskType.Nuke) && !present && plan.Decisions.Any(
                     d => d.GivenUp && TypeOf(d.Kind) == task.Type && d.TargetId == task.TargetId))
                     verdict = TaskVerdict.Failed;
 
@@ -258,9 +295,50 @@ namespace NOStrategicOverlay.Core
                         live.Remove(task);
                 }
             }
+            CloseSeads(results, wanted, active.Values, now);
             Pace(players);
             Touch();
             return results;
+        }
+
+        private void Pair(BoardTask sead, BoardTask covers)
+        {
+            sead.Link = covers.Id;
+            covers.Link = sead.Id;
+            float multiplier;
+            if (!options.Rewards.TryGetValue(TaskType.Sead, out multiplier))
+                multiplier = 1f;
+            sead.Reward = covers.Reward * multiplier;
+        }
+
+        /// <summary>
+        /// A SEAD task lasts as long as what it covers. It is done if that is and the jamming was enough.
+        /// </summary>
+        private void CloseSeads(
+            List<TaskResult> results, HashSet<BoardTask> wanted, ICollection<BoardTask> active, float now)
+        {
+            foreach (var sead in live.Where(t => t.Type == TaskType.Sead).ToList())
+            {
+                var covers = Find(sead.Link);
+                if (covers == null)
+                {
+                    var ended = results.FirstOrDefault(r => r.Task.Id == sead.Link);
+                    var done = ended != null && ended.Task.State == TaskState.Done;
+                    if (done && sead.Contributions.Values.Sum() >= options.JamSeconds)
+                        results.Add(Close(sead, true, now));
+                    else if (ended != null && !done && sead.Contributions.Count > 0)
+                        results.Add(Close(sead, false, now));
+                    else
+                        live.Remove(sead);
+                }
+                // The strike goes on but no longer needs it, and nobody is on it.
+                else if (!wanted.Contains(sead) && sead.Untouched && active.Contains(covers))
+                {
+                    live.Remove(sead);
+                    if (covers.Link == sead.Id)
+                        covers.Link = 0;
+                }
+            }
         }
 
         /// <summary>False unless the task is listed. Claiming reserves nothing.</summary>
@@ -302,6 +380,13 @@ namespace NOStrategicOverlay.Core
             TakeBatch(task);
             if (task.Timers.ContainsKey(player))
                 task.Timers[player] = now;
+        }
+
+        /// <summary>A player's jammer has been on this radar.</summary>
+        public void Jammed(string player, string unitId, float seconds, float now)
+        {
+            foreach (var task in live.Where(t => t.Type == TaskType.Sead && t.Members.Contains(unitId)))
+                Contribute(player, task.Id, seconds, now);
         }
 
         /// <summary>
@@ -370,7 +455,7 @@ namespace NOStrategicOverlay.Core
                     Id = task.Id, Type = task.Type, State = task.State, TargetId = task.TargetId, Name = task.Name,
                     Position = task.Position, Phase = task.Phase, PhaseStep = task.PhaseStep,
                     PhaseCount = task.PhaseCount, Assigned = task.Assigned, Needed = task.Needed,
-                    Reward = task.Reward, Claims = task.Claims.Count,
+                    Reward = task.Reward, Claims = task.Claims.Count, Link = task.Link,
                     Mine = player != null && task.Claims.Contains(player)
                 });
             }
@@ -387,6 +472,9 @@ namespace NOStrategicOverlay.Core
                 case OperationKind.Recon: return TaskType.Recon;
                 case OperationKind.Rearm: return TaskType.Rearm;
                 case OperationKind.Repair: return TaskType.Repair;
+                case OperationKind.Cap: return TaskType.Cap;
+                case OperationKind.Sead: return TaskType.Sead;
+                case OperationKind.Nuke: return TaskType.Nuke;
                 default: return TaskType.Strike;
             }
         }
@@ -526,6 +614,13 @@ namespace NOStrategicOverlay.Core
                 task.Listed = true;
                 count++;
             }
+            // A pair is shown together, over the limit if need be.
+            foreach (var task in ordered.Where(t => t.Listed && t.Link != 0).ToList())
+            {
+                var partner = Find(task.Link);
+                if (partner != null)
+                    partner.Listed = true;
+            }
         }
 
         /// <summary>A new revision whenever what anyone is shown has changed.</summary>
@@ -537,7 +632,7 @@ namespace NOStrategicOverlay.Core
                 parts.Add(string.Join("\u001f", new object[]
                 {
                     task.Id, task.State, task.Name, task.Position.X, task.Position.Z, task.Phase, task.PhaseStep,
-                    task.PhaseCount, task.Assigned, task.Needed, task.Reward, string.Join(",", task.Claims)
+                    task.PhaseCount, task.Assigned, task.Needed, task.Reward, task.Link, string.Join(",", task.Claims)
                 }));
             }
             var now = string.Join("\u001e", parts);

@@ -6,15 +6,15 @@ using System.Text;
 namespace NOStrategicOverlay.Core
 {
     /// <summary>
-    /// The board as text, one page to a reply. A page is "nso2|revision|page|pages|stance|tasks" and then a
-    /// line for each task, ending in '|'. The other replies are "nso2|revision|=" (unchanged),
-    /// "nso2|revision|new" (the pages asked for are gone), "nso2|revision|ok", "nso2|!|code" and
-    /// "nso2|revision|paid" with a line for each of the sender's payments, which comes before the board.
+    /// The board as text, one page to a reply. A page is "nso3|revision|page|pages|stance|tasks" and then a
+    /// line for each task, ending in '|'. The other replies are "nso3|revision|=" (unchanged),
+    /// "nso3|revision|new" (the pages asked for are gone), "nso3|revision|ok", "nso3|!|code" and
+    /// "nso3|revision|paid" with a line for each of the sender's payments, which comes before the board.
     /// The number after "nso" is the version.
     /// </summary>
     internal static class BoardWire
     {
-        public const int Version = 2;
+        public const int Version = 3;
         public const string Prefix = "nso";
         /// <summary>A reply is under this many UTF-8 bytes.</summary>
         private const int PageBytes = 1200;
@@ -22,7 +22,7 @@ namespace NOStrategicOverlay.Core
         private const int HeaderBytes = 48;
         private const int NameBytes = 96;
         private const int IdBytes = 128;
-        private const int Fields = 15;
+        private const int Fields = 16;
         private const int PaidFields = 8;
         /// <summary>No honest reply or board comes near these.</summary>
         private const int LongestReply = 4000;
@@ -125,7 +125,7 @@ namespace NOStrategicOverlay.Core
                 Text(task.Id), Text((int)task.Type), Text((int)task.State), Metres(task.Position.X),
                 Metres(task.Position.Z), Text(task.PhaseStep), Text(task.PhaseCount), Text((int)task.Phase),
                 Text(task.Assigned), Text(task.Needed), task.Reward.ToString("0.##", CultureInfo.InvariantCulture),
-                Text(task.Claims), task.Mine ? "1" : "0", Escape(Cut(task.Name, NameBytes)),
+                Text(task.Claims), task.Mine ? "1" : "0", Text(task.Link), Escape(Cut(task.Name, NameBytes)),
                 Escape(Cut(task.TargetId, IdBytes))
             }) + "|";
         }
@@ -179,12 +179,12 @@ namespace NOStrategicOverlay.Core
                 || !Number(f[6], out read.PhaseCount) || !Named(f[7], out read.Phase)
                 || !Number(f[8], out read.Assigned) || !Number(f[9], out read.Needed)
                 || !Finite(f[10], out read.Reward) || !Number(f[11], out read.Claims)
-                || (f[12] != "0" && f[12] != "1"))
+                || (f[12] != "0" && f[12] != "1") || !Number(f[13], out read.Link))
                 return false;
             read.Position = new MapPoint(x, z);
             read.Mine = f[12] == "1";
-            read.Name = Unescape(f[13]);
-            read.TargetId = Unescape(f[14]);
+            read.Name = Unescape(f[14]);
+            read.TargetId = Unescape(f[15]);
             task = read;
             return true;
         }

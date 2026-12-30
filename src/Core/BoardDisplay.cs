@@ -61,6 +61,9 @@ namespace NOStrategicOverlay.Core
                 case TaskType.Recon: return OperationKind.Recon;
                 case TaskType.Rearm: return OperationKind.Rearm;
                 case TaskType.Repair: return OperationKind.Repair;
+                case TaskType.Cap: return OperationKind.Cap;
+                case TaskType.Sead: return OperationKind.Sead;
+                case TaskType.Nuke: return OperationKind.Nuke;
                 default: return OperationKind.Strike;
             }
         }

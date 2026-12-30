@@ -183,7 +183,7 @@ namespace NOStrategicOverlay.Core.Tests
             Fill(1);
             Run(0f);
             sync.Next("game", 5f);
-            sync.Receive(true, "nso3|7|=", 5f);
+            sync.Receive(true, "nso4|7|=", 5f);
             Assert.True(sync.Mismatched);
             Assert.Null(sync.View);
             Assert.Null(sync.Next("game", 1000f));

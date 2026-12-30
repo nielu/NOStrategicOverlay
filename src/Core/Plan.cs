@@ -3,7 +3,7 @@ using System.Globalization;
 
 namespace NOStrategicOverlay.Core
 {
-    public enum OperationKind { Capture, Defend, Strike, SuppressAirDefence, Recon, Interdict, Rearm, Repair }
+    public enum OperationKind { Capture, Defend, Strike, SuppressAirDefence, Recon, Interdict, Rearm, Repair, Cap, Sead, Nuke }
 
     public enum Phase { Recon, Suppress, Prepare, Gather, Strike, Take, Move, Hold, Supply }
 
@@ -64,6 +64,8 @@ namespace NOStrategicOverlay.Core
         public MapPoint? Assembly;
         /// <summary>When the commander first chose it.</summary>
         public float Since;
+        /// <summary>For Sead: the Key of the strike it covers.</summary>
+        public string Link;
 
         public string Key { get { return Kind + ":" + TargetId; } }
     }
@@ -111,6 +113,7 @@ namespace NOStrategicOverlay.Core
         /// <summary>Base id to the units kept there.</summary>
         public Dictionary<string, List<string>> Garrisons = new Dictionary<string, List<string>>();
         public List<string> Reserve = new List<string>();
+        public AirPlan Air = new AirPlan();
     }
 
     /// <summary>Something of ours that needs ammunition or repair, as the logistics list has it.</summary>
@@ -150,6 +153,12 @@ namespace NOStrategicOverlay.Core
         public IDistanceProvider Distances;
         public IntelOptions Intel = new IntelOptions();
         public List<SupportNeed> Needs = new List<SupportNeed>();
+        /// <summary>Null if the commander does not direct aircraft.</summary>
+        public AirForce Air;
+        /// <summary>The mission's escalation level allows a nuclear weapon.</summary>
+        public bool NuclearAllowed;
+        /// <summary>Warheads the side has in store.</summary>
+        public int Warheads;
         /// <summary>
         /// Unit id to the key of the attack at whose gathering place it has arrived, wherever it was put.
         /// </summary>
@@ -214,5 +223,22 @@ namespace NOStrategicOverlay.Core
         public float SupportValue = 0.1f;
         public int MaxSupport = 2;
         public float GatherRadius = 1500f;
+        /// <summary>
+        /// A group of air defences this strong in anti-air, or reaching this far, is jammed rather than
+        /// destroyed; one being jammed stays so down to HeavyKept of the strength.
+        /// </summary>
+        public float HeavyAirDefence = 2f;
+        public float HeavyAirReach = 15000f;
+        public float HeavyKept = 0.7f;
+        /// <summary>An air mission stays where it is until what it is about has moved this far.</summary>
+        public float AirMove = 1500f;
+        /// <summary>A base keeps its air cover this long after the threat to it has gone.</summary>
+        public float CoverLinger = 120f;
+        /// <summary>Enemy buildings side by side, or at a base, that are worth a nuclear weapon.</summary>
+        public int NukeBuildings = 2;
+        /// <summary>No nuclear strike with anything of ours this close; one that is up is withdrawn.</summary>
+        public float NukeSafety = 3000f;
+        /// <summary>A nuclear target outlasts the last warhead in store by this much.</summary>
+        public float WarheadGrace = 600f;
     }
 }

@@ -16,6 +16,8 @@ namespace NOStrategicOverlay.Core
         public bool Repairable;
         /// <summary>The side sees it now, so it knows where it is.</summary>
         public bool Seen;
+        /// <summary>Destroyed by a nuclear weapon.</summary>
+        public bool Nuked;
     }
 
     /// <summary>
@@ -43,6 +45,8 @@ namespace NOStrategicOverlay.Core
         public float LeftDistance = 3000f;
         /// <summary>An unfinished task that has left the plan is kept this long.</summary>
         public float KeepSeconds = 600f;
+        /// <summary>This share of a nuclear target destroyed by nuclear weapons will do.</summary>
+        public float NukeShare = 0.5f;
     }
 
     /// <summary>Says when a task is done or has failed. One per side and mission.</summary>
@@ -75,6 +79,16 @@ namespace NOStrategicOverlay.Core
                     return Rearming(task, facts);
                 case TaskType.Repair:
                     return Repairs(task, facts);
+                case TaskType.Nuke:
+                    return Nuclear(task, facts);
+                case TaskType.Cap:
+                    var owner = facts.Owner(task.TargetId);
+                    if (owner != null && owner != facts.Side)
+                        return TaskVerdict.Failed;
+                    // No longer in the plan, and somebody shot an attacker down: the cover did its work.
+                    return task.PlannedAt < facts.Now && task.Contributions.Count > 0
+                        ? TaskVerdict.Done : TaskVerdict.Unmet;
+                // A SEAD task is judged by the board, on what it covers.
                 default:
                     return TaskVerdict.Unmet;
             }
@@ -157,6 +171,21 @@ namespace NOStrategicOverlay.Core
                 && buildings.Any(b => b.State == MemberState.Alive)
                 && !buildings.Any(b => b.State == MemberState.Destroyed && b.Repairable)
                 ? TaskVerdict.Done : TaskVerdict.Unmet;
+        }
+
+        /// <summary>
+        /// Done when enough of the target has gone to a nuclear weapon. Claimed or worked on, it is kept a
+        /// while after it leaves the plan.
+        /// </summary>
+        private TaskVerdict Nuclear(BoardTask task, IGameFacts facts)
+        {
+            if (facts.Owner(task.TargetId) == facts.Side)
+                return TaskVerdict.Failed;
+            var nuked = task.Members.Select(facts.Member)
+                .Count(m => m.State == MemberState.Destroyed && m.Nuked);
+            if (nuked > 0 && nuked >= task.Members.Count * options.NukeShare)
+                return TaskVerdict.Done;
+            return !task.Untouched && Recent(task, facts) ? TaskVerdict.Waiting : TaskVerdict.Unmet;
         }
 
         private bool Recent(BoardTask task, IGameFacts facts)

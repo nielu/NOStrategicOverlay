@@ -4,7 +4,7 @@ using System.Linq;
 namespace NOStrategicOverlay.Core
 {
     /// <summary>What the game rewards a player for, as far as tasks care.</summary>
-    public enum RewardKind { Kill, Recon, Jamming, Supply, Repair, Capture }
+    public enum RewardKind { Kill, Recon, Jamming, Supply, Repair, Capture, AirKill }
 
     /// <summary>Which tasks one of the game's rewards was earned toward.</summary>
     public static class Attribution
@@ -15,6 +15,8 @@ namespace NOStrategicOverlay.Core
         private const float DefendRange = 6000f;
         /// <summary>Also how close an aircraft has been to have looked (IntelOptions.LookRange).</summary>
         private const float LookRange = 4000f;
+        /// <summary>An attacker shot down this close to what is covered.</summary>
+        private const float CoverRange = 10000f;
         /// <summary>A base's buildings are spread out.</summary>
         private const float RepairRange = 3000f;
 
@@ -28,6 +30,11 @@ namespace NOStrategicOverlay.Core
 
         private static bool Serves(BoardTask task, RewardKind kind, string targetId, MapPoint? at)
         {
+            // An aircraft shot down is a kill like any other, except for air cover.
+            if (task.Type == TaskType.Cap)
+                return kind == RewardKind.AirKill && Within(task, at, CoverRange);
+            if (kind == RewardKind.AirKill)
+                kind = RewardKind.Kill;
             var member = targetId != null && task.Members.Contains(targetId);
             switch (task.Type)
             {
@@ -35,6 +42,8 @@ namespace NOStrategicOverlay.Core
                 case TaskType.Strike:
                 case TaskType.Dead:
                     return member && (kind == RewardKind.Kill || kind == RewardKind.Jamming);
+                case TaskType.Nuke:
+                    return member && kind == RewardKind.Kill;
                 case TaskType.Capture:
                     return kind == RewardKind.Capture ? task.TargetId == targetId
                         : kind == RewardKind.Kill && Within(task, at, CaptureRange);

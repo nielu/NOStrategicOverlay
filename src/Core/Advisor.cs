@@ -344,7 +344,10 @@ namespace NOStrategicOverlay.Core
                 .Select(d => d.Kind + " " + d.TargetId + " " + d.Verdict + " "
                     + new string(d.Reason.Where(c => !char.IsDigit(c)).ToArray()))
                 .OrderBy(s => s, StringComparer.Ordinal);
-            return plan.Stance + "\n" + string.Join("\n", operations) + "\n" + string.Join("\n", decisions);
+            var air = plan.Air.Missions.Select(m => m.Key + " " + m.Aircraft.Count + "/" + m.Wanted)
+                .Concat(plan.Air.Tasks.Select(t => t.Key));
+            return plan.Stance + "\n" + string.Join("\n", operations) + "\n" + string.Join("\n", decisions)
+                + "\n" + string.Join("\n", air);
         }
 
         public static List<string> Lines(Plan plan, string faction, Func<string, MapPoint?, string> name)
@@ -365,6 +368,15 @@ namespace NOStrategicOverlay.Core
                     PlanView.State(operation), operation.Assigned.AntiArmour, operation.Minimum, operation.Desired,
                     operation.Score));
             }
+            foreach (var mission in plan.Air.Missions)
+            {
+                var spawns = plan.Air.Spawns.Where(s => s.MissionKey == mission.Key).Select(s => s.Type).ToArray();
+                lines.Add("  air " + mission.Kind + " " + name(mission.TargetId, mission.Position) + " "
+                    + mission.Aircraft.Count + "/" + mission.Wanted
+                    + (spawns.Length == 0 ? "" : ", put up " + string.Join(", ", spawns)));
+            }
+            foreach (var task in plan.Air.Tasks)
+                lines.Add("  task " + task.Kind + " " + name(task.TargetId, task.Position) + " [" + task.TargetId + "]");
             // Those blocked before they could be scored have nothing to tell apart but the target.
             Func<Decision, bool> unscored = d => d.Verdict == Verdict.Blocked && d.Score.Cost == 0f;
             foreach (var decision in plan.Decisions.Where(d => !unscored(d)))
