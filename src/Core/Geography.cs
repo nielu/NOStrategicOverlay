@@ -115,10 +115,11 @@ namespace NOStrategicOverlay.Core
             ownSites.Clear();
             enemyBases.Clear();
 
-            foreach (var unit in units)
+            // A position that is not on any map would stamp cells for ever.
+            foreach (var unit in units.Where(u => Sane.Point(u.Position)))
                 Stamp(unit.Position, WeightOf(unit.Class), 0f);
 
-            foreach (var site in sites)
+            foreach (var site in sites.Where(s => Sane.Point(s.Position)))
             {
                 if (site.Owner == faction)
                     ownSites.Add(site.Position);
@@ -133,7 +134,7 @@ namespace NOStrategicOverlay.Core
 
             foreach (var contact in contacts)
             {
-                if (contact.Disproved)
+                if (contact.Disproved || !Sane.Point(contact.Position) || !Sane.Number(contact.LastSeen))
                     continue;
                 var confidence = SideMemory.Confidence(contact, now, intel);
                 Stamp(contact.Position, 0f, WeightOf(contact.Class) * confidence);

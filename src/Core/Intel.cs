@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 
 namespace NOStrategicOverlay.Core
 {
@@ -133,13 +134,13 @@ namespace NOStrategicOverlay.Core
         public void Update(float now, SideReading reading, IEnumerable<MissionSite> sites, IntelOptions options)
         {
             contacts.Clear();
-            foreach (var contact in reading.Contacts)
+            foreach (var contact in reading.Contacts.Where(c => c.Id != null))
             {
                 contacts[contact.Id] = contact;
                 contact.Disproved = IsDisproved(contact, now, reading, options);
             }
 
-            foreach (var site in sites)
+            foreach (var site in sites.Where(s => s.Id != null))
             {
                 if (Observed(site.Position, options.LookRange, reading))
                     looked[site.Id] = now;
@@ -185,10 +186,10 @@ namespace NOStrategicOverlay.Core
                 report.State = SiteKnowledge.SeenEmpty;
                 report.Time = time;
             }
-            var radius = Math.Max(options.SiteRadius, site.Radius);
+            var radius = Sane.Number(site.Radius) ? Math.Max(options.SiteRadius, site.Radius) : options.SiteRadius;
             foreach (var contact in contacts.Values)
             {
-                if (contact.Disproved || !Within(contact.Position, site.Position, radius))
+                if (contact.Disproved || !Sane.Contact(contact) || !Within(contact.Position, site.Position, radius))
                     continue;
                 report.Contacts++;
                 if (contact.Class == UnitClass.Artillery)

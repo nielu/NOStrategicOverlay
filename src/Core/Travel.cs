@@ -29,7 +29,9 @@ namespace NOStrategicOverlay.Core
         /// <summary>Infinite when there is no way or nothing to move with.</summary>
         public static float Seconds(Route route, float metresPerSecond)
         {
-            return route.Reachable && metresPerSecond > 0f ? route.Metres / metresPerSecond : float.PositiveInfinity;
+            var seconds = route.Metres / metresPerSecond;
+            return route.Reachable && metresPerSecond > 0f && !float.IsNaN(seconds)
+                ? seconds : float.PositiveInfinity;
         }
     }
 
@@ -58,6 +60,9 @@ namespace NOStrategicOverlay.Core
         private double next = double.MinValue;
         private readonly Dictionary<(int, int, int, int), Route> measured =
             new Dictionary<(int, int, int, int), Route>();
+        /// <summary>Destination cells a search found no road to, and those one did find a road to.</summary>
+        private readonly HashSet<(int, int)> cutOff = new HashSet<(int, int)>();
+        private readonly HashSet<(int, int)> reached = new HashSet<(int, int)>();
         private readonly HashSet<(int, int, int, int)> waiting = new HashSet<(int, int, int, int)>();
         private readonly Queue<Request> queue = new Queue<Request>();
 
@@ -80,7 +85,11 @@ namespace NOStrategicOverlay.Core
                 return route;
             if (queue.Count < MaxPending && waiting.Add(key))
                 queue.Enqueue(new Request { From = from, To = to });
-            return Core.Route.Straight(from, to);
+            var estimate = Core.Route.Straight(from, to);
+            // Else a group would set off again for an island each time it is somewhere not yet measured.
+            var cell = (key.Item3, key.Item4);
+            estimate.Reachable = !cutOff.Contains(cell) || reached.Contains(cell);
+            return estimate;
         }
 
         /// <summary>Call once a frame; true if it searched.</summary>
@@ -92,7 +101,9 @@ namespace NOStrategicOverlay.Core
             var request = queue.Dequeue();
             var key = Key(request.From, request.To);
             waiting.Remove(key);
-            measured[key] = measure(request.From, request.To);
+            var route = measure(request.From, request.To);
+            measured[key] = route;
+            (route.Reachable ? reached : cutOff).Add((key.Item3, key.Item4));
             LastSearchSeconds = clock() - start;
             next = start + (LastSearchSeconds > SlowSearch
                 ? Math.Min(LongestWait, Interval * LastSearchSeconds / SlowSearch) : Interval);

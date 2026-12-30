@@ -112,6 +112,27 @@ namespace NOStrategicOverlay.Core.Tests
         }
 
         [Fact]
+        public void NoEstimateIsTrustedToATargetMeasuredAsCutOff()
+        {
+            var island = new MapPoint(20000f, 0f);
+            var cache = new RoadCache(
+                (from, to) => new Route { Metres = 1f, Reachable = from.X > 15000f }, () => now);
+            cache.Route(Start, island);
+            StepAt(cache, 1.0);
+
+            // From somewhere not measured yet.
+            Assert.False(cache.Route(new MapPoint(3000f, 0f), island).Reachable);
+            // Other targets are estimated as before.
+            Assert.True(cache.Route(Start, new MapPoint(0f, 9000f)).Reachable);
+
+            // Once any road there is found, estimates to it are trusted again.
+            cache.Route(new MapPoint(18000f, 0f), island);
+            for (var i = 2; cache.Pending > 0; i++)
+                StepAt(cache, i);
+            Assert.True(cache.Route(new MapPoint(7000f, 0f), island).Reachable);
+        }
+
+        [Fact]
         public void Seconds_AreInfiniteWhenThereIsNoWayOrNoSpeed()
         {
             var there = new Route { Metres = 1000f, Reachable = true };

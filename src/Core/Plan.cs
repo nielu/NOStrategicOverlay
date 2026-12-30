@@ -1,0 +1,191 @@
+using System.Collections.Generic;
+using System.Globalization;
+
+namespace NOStrategicOverlay.Core
+{
+    public enum OperationKind { Capture, Defend, Strike, SuppressAirDefence, Recon, Interdict, Rearm, Repair }
+
+    public enum Phase { Recon, Suppress, Prepare, Gather, Strike, Take, Move, Hold, Supply }
+
+    /// <summary>Value x success / cost, with success kept in its factors for the log.</summary>
+    public struct Score
+    {
+        /// <summary>Toward victory, 0 to 1.</summary>
+        public float Value;
+        /// <summary>Our force against the known defenders.</summary>
+        public float Odds;
+        /// <summary>How fresh the knowledge of the target is.</summary>
+        public float Information;
+        public float Travel;
+        /// <summary>Known enemies along the way.</summary>
+        public float Exposure;
+        /// <summary>Under 1 when going in under air defences that cannot be dealt with.</summary>
+        public float AirDefence;
+        public float Cost;
+
+        public float Success { get { return Odds * Information * Travel * Exposure * AirDefence; } }
+        public float Total { get { return Cost > 0f ? Value * Success / Cost : 0f; } }
+
+        public override string ToString()
+        {
+            return string.Format(
+                CultureInfo.InvariantCulture,
+                "{0:0.000} = value {1:0.00} x (odds {2:0.00} x info {3:0.00} x travel {4:0.00} x path {5:0.00}"
+                + " x air {6:0.00}) / cost {7:0.00}",
+                Total, Value, Odds, Information, Travel, Exposure, AirDefence, Cost);
+        }
+    }
+
+    /// <summary>One thing the commander wants done, and who it would send.</summary>
+    public class Operation
+    {
+        public OperationKind Kind;
+        public string TargetId;
+        public MapPoint Position;
+        /// <summary>For SuppressAirDefence: the target it clears the way to.</summary>
+        public string For;
+        public Score Score;
+        /// <summary>Anti-armour strength without which it does not start, and what it would like.</summary>
+        public float Minimum;
+        public float Desired;
+        public List<string> Units = new List<string>();
+        public Strength Assigned;
+        /// <summary>For "assigned / needed": Units.Count of this many.</summary>
+        public int UnitsNeeded;
+        /// <summary>Display only: nothing is ordered.</summary>
+        public Phase Phase;
+        public Phase[] Recipe;
+        /// <summary>Where an attack gathers; null if there is no safe place or none is needed.</summary>
+        public MapPoint? Assembly;
+        /// <summary>When the commander first chose it.</summary>
+        public float Since;
+
+        public string Key { get { return Kind + ":" + TargetId; } }
+    }
+
+    public enum Verdict { Chosen, Lost, Blocked }
+
+    /// <summary>One candidate of one tick, for the log.</summary>
+    public class Decision
+    {
+        public OperationKind Kind;
+        public string TargetId;
+        /// <summary>Empty parts if it was blocked before it could be scored.</summary>
+        public Score Score;
+        public float Minimum;
+        public Verdict Verdict;
+        public string Reason;
+
+        public override string ToString()
+        {
+            return Verdict + " " + Kind + " " + TargetId + ": " + Reason + " | " + Score;
+        }
+    }
+
+    public class Plan
+    {
+        public float Time;
+        public Stance Stance;
+        public float Balance;
+        /// <summary>Defences first, then the one main attack, recon, and support.</summary>
+        public List<Operation> Operations = new List<Operation>();
+        /// <summary>The attack or suppression among Operations, or null.</summary>
+        public Operation MainAttack;
+        public List<Decision> Decisions = new List<Decision>();
+        /// <summary>Base id to the units kept there.</summary>
+        public Dictionary<string, List<string>> Garrisons = new Dictionary<string, List<string>>();
+        public List<string> Reserve = new List<string>();
+    }
+
+    /// <summary>Something of ours that needs ammunition or repair, as the logistics list has it.</summary>
+    public class SupportNeed
+    {
+        /// <summary>Rearm or Repair.</summary>
+        public OperationKind Kind;
+        public string TargetId;
+        public MapPoint Position;
+        /// <summary>0 to 1.</summary>
+        public float Urgency;
+    }
+
+    /// <summary>Everything one side knows at one tick. Nothing else reaches the planner.</summary>
+    public class PlannerInput
+    {
+        public string Faction;
+        public float Now;
+        /// <summary>GoalSolver.For(graph, Faction).</summary>
+        public List<Goal> Goals = new List<Goal>();
+        /// <summary>
+        /// GoalSolver.For(graph, enemy), to know what to defend. Only mission goals on our own things are
+        /// used, and never their positions.
+        /// </summary>
+        public List<Goal> EnemyGoals = new List<Goal>();
+        public List<MissionSite> Sites = new List<MissionSite>();
+        /// <summary>This side's, already updated for this tick.</summary>
+        public SideMemory Memory;
+        /// <summary>All own units, as in the SideReading.</summary>
+        public List<OwnUnit> Units = new List<OwnUnit>();
+        /// <summary>Unit ids the commander may not command: player or mission orders, holding.</summary>
+        public HashSet<string> Busy = new HashSet<string>();
+        /// <summary>This side's, already updated for this tick.</summary>
+        public Geography Geography;
+        public IDistanceProvider Distances;
+        public IntelOptions Intel = new IntelOptions();
+        public List<SupportNeed> Needs = new List<SupportNeed>();
+    }
+
+    /// <summary>Starting values to tune. Times in seconds, distances in metres.</summary>
+    public class PlannerOptions
+    {
+        /// <summary>Anti-armour over the known defenders needed to start an attack.</summary>
+        public float AttackMargin = 1.3f;
+        /// <summary>What an attack would like, and what it needs while the side only holds.</summary>
+        public float DesiredMargin = 2f;
+        /// <summary>Vehicles an attack or recon would like even against nothing.</summary>
+        public int AttackUnits = 2;
+        /// <summary>Vehicles left over after everything else go with the main attack.</summary>
+        public bool SparesJoinAttack = true;
+        /// <summary>A running operation is given up below this share of its minimum.</summary>
+        public float AbortShare = 0.7f;
+        public float DefendDesired = 1.5f;
+        /// <summary>A rival must score this many times the running operation to replace it.</summary>
+        public float KeepMargin = 1.25f;
+        /// <summary>Attacks within this share of the best are chosen among at random.</summary>
+        public float NearEqual = 0.95f;
+        public float ReserveShare = 0.2f;
+        /// <summary>One garrisoned base for every this many vehicles.</summary>
+        public int VehiclesPerGarrison = 5;
+        public float ThreatDistance = 6000f;
+        /// <summary>Contact confidence that calls for a defence, and that keeps one going.</summary>
+        public float ThreatConfidence = 0.2f;
+        public float ThreatConfidenceKept = 0.1f;
+        public float TravelScale = 900f;
+        public float EmptyHalfLife = 600f;
+        public float ExposurePenalty = 0.5f;
+        public float AirDefencePenalty = 0.7f;
+        /// <summary>Air defence inside the target's own area below this reach is just part of its garrison.</summary>
+        public float LongAirRange = 8000f;
+        public float Cooldown = 300f;
+        /// <summary>This long with vehicles to spare before a suspended attack goes on.</summary>
+        public float ResumeAfter = 180f;
+        /// <summary>No other attack starts while one is suspended; after this long it is forgotten.</summary>
+        public float SuspendLimit = 600f;
+        public float MaxAttackSeconds = 1800f;
+        public float MaxReconSeconds = 600f;
+        /// <summary>This long without an attack and a holding side settles for AttackMargin.</summary>
+        public float Patience = 600f;
+        public int MaxRecon = 2;
+        public float ReconShare = 0.3f;
+        public float DefendBaseValue = 0.2f;
+        public float DefendSiteValue = 0.1f;
+        public float FactoryValue = 0.1f;
+        public float ConvoyValue = 0.08f;
+        /// <summary>A base no goal names, worth taking only while no goal can be attacked.</summary>
+        public float OpportunityValue = 0.05f;
+        public int ConvoySize = 3;
+        public float ConvoySpread = 1500f;
+        public float SupportValue = 0.1f;
+        public int MaxSupport = 2;
+        public float GatherRadius = 1500f;
+    }
+}
