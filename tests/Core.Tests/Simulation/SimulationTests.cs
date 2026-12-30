@@ -19,7 +19,7 @@ namespace NOStrategicOverlay.Core.Tests
         /// <summary>The opening, in which changes of main attack are counted.</summary>
         private const int Counted = 400;
 
-        private class Result
+        internal class Result
         {
             public War War;
             /// <summary>Main attack changed on four ticks running.</summary>
@@ -35,9 +35,11 @@ namespace NOStrategicOverlay.Core.Tests
         }
 
         /// <summary>Runs a war, checking after every tick what must hold at any time.</summary>
-        private static Result Fought(Shape shape, Victory victory, int seed, int ticks)
+        internal static Result Fought(
+            Shape shape, Victory victory, int seed, int ticks, PersonalityKind blue = PersonalityKind.Balanced,
+            PersonalityKind red = PersonalityKind.Balanced)
         {
-            var war = Maps.Build(shape, victory, seed);
+            var war = Maps.Build(shape, victory, seed).Play(blue, red);
             var result = new Result { War = war };
             var changes = new int[2];
             var idle = new int[2];
@@ -49,7 +51,8 @@ namespace NOStrategicOverlay.Core.Tests
             while (war.Ticks < ticks && war.Winner == null)
             {
                 war.Step();
-                var where = string.Format("{0} {1} seed {2} tick {3}", shape, victory, seed, war.Ticks);
+                var where = string.Format(
+                    "{0} {1} {2} v {3} seed {4} tick {5}", shape, victory, blue, red, seed, war.Ticks);
 
                 // The war goes on: someone dies or a base changes hands at least every hour.
                 quiet = war.Losses + war.Captures == events ? quiet + 1 : 0;

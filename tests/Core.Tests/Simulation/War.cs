@@ -113,6 +113,8 @@ namespace NOStrategicOverlay.Core.Tests
         public int Losses;
         public int Captures;
         private readonly Random random;
+        private readonly int seed;
+        private readonly PlannerOptions options;
         private int number;
         private readonly Dictionary<string, MapPoint> destinations = new Dictionary<string, MapPoint>();
 
@@ -128,8 +130,23 @@ namespace NOStrategicOverlay.Core.Tests
             return to;
         }
 
+        /// <summary>Gives the sides their personalities, before the first step.</summary>
+        public War Play(PersonalityKind blue, PersonalityKind red)
+        {
+            for (var i = 0; i < 2; i++)
+                Sides[i].Commander = Commander(options, i, i == 0 ? blue : red);
+            return this;
+        }
+
+        private Commander Commander(PlannerOptions options, int side, PersonalityKind personality)
+        {
+            return new Commander(options ?? new PlannerOptions(), new StanceOptions(), seed * 31 + side, personality);
+        }
+
         public War(int seed, PlannerOptions options = null)
         {
+            this.seed = seed;
+            this.options = options;
             random = new Random(seed);
             var names = new[] { "Blue", "Red" };
             for (var i = 0; i < 2; i++)
@@ -138,7 +155,7 @@ namespace NOStrategicOverlay.Core.Tests
                 {
                     Name = names[i], Enemy = names[1 - i],
                     Geography = new Geography(new GeographyOptions { CanGather = Dry }),
-                    Commander = new Commander(options ?? new PlannerOptions(), new StanceOptions(), seed * 31 + i)
+                    Commander = Commander(options, i, PersonalityKind.Balanced)
                 };
             }
         }

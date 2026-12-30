@@ -504,7 +504,10 @@ namespace NOStrategicOverlay
                     + " side=" + (LocalSide() ?? "none") + ")");
             }
             foreach (var side in visible)
+            {
+                log.LogInfo(Tag + side.Name + " personality " + side.Commander.Personality);
                 Write(log, side);
+            }
         }
 
         /// <summary>A site by its name, anything else by its type and grid.</summary>
@@ -622,14 +625,17 @@ namespace NOStrategicOverlay
                     side = new Side
                     {
                         Name = name,
-                        Commander = new Commander(new PlannerOptions(), new StanceOptions(), seed),
+                        Commander = new Commander(
+                            new PlannerOptions(), new StanceOptions(), seed,
+                            Personality.Pick(Plugin.CommanderPersonality.Value, seed)),
                         // A new board must not look like an earlier one a client still holds.
                         Board = new TaskBoard(tasks, seeds.Next(1, 1 << 30)),
                         Judge = new TaskJudge(judging),
                         Orders = new GroundOrderRunner(name)
                     };
                     sides.Add(name, side);
-                    Plugin.Log.LogInfo(Tag + "commander for " + name + ", seed " + seed);
+                    Plugin.Log.LogInfo(Tag + "commander for " + name + ", seed " + seed
+                        + ", personality " + side.Commander.Personality);
                 }
                 side.Hq = hq;
                 ticking.Add(side);

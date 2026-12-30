@@ -63,14 +63,19 @@ namespace NOStrategicOverlay.Core
         /// <summary>When there last was a main attack.</summary>
         private float? attackedAt;
 
-        public Commander(PlannerOptions options, StanceOptions stanceOptions, int seed)
+        public Commander(
+            PlannerOptions options, StanceOptions stanceOptions, int seed,
+            PersonalityKind personality = PersonalityKind.Balanced)
         {
-            this.options = options;
-            this.stanceOptions = stanceOptions;
+            Personality = personality;
+            this.options = Core.Personality.Apply(personality, options);
+            this.stanceOptions = Core.Personality.Apply(personality, stanceOptions);
             random = new Random(seed);
             // Its own numbers, so that aircraft do not change what the ground forces do.
             air = new AirPlanner(new Random(seed ^ 0x5a5a));
         }
+
+        public PersonalityKind Personality { get; private set; }
 
         public Plan Tick(PlannerInput input)
         {

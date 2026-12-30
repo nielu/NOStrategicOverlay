@@ -99,7 +99,7 @@ namespace NOStrategicOverlay.Core
                 air.Missions.Add(mission);
             };
             if (threatened != null)
-                add(AirMissionKind.Cap, threatened.TargetId, threatened.Position, 2, null);
+                add(AirMissionKind.Cap, threatened.TargetId, threatened.Position, situation.Options.CapAircraft, null);
 
             var main = plan.MainAttack;
             var wasHeavy = heavy;
@@ -114,7 +114,8 @@ namespace NOStrategicOverlay.Core
                     if (jam)
                         heavy.Add(defence.Name);
                     add(
-                        jam ? AirMissionKind.Sead : AirMissionKind.Dead, defence.Name, defence.Position, jam ? 1 : 2,
+                        jam ? AirMissionKind.Sead : AirMissionKind.Dead, defence.Name, defence.Position,
+                        jam ? 1 : situation.Options.DeadAircraft,
                         (jam ? Radars(situation, defence) : defence.Members).Select(c => c.Id));
                 }
 
@@ -124,7 +125,9 @@ namespace NOStrategicOverlay.Core
                     var radius = site == null ? situation.Input.Intel.SiteRadius : situation.Radius(site);
                     var defended = situation.Defenders(main.Position, radius) > 0f;
                     if (main.Kind != OperationKind.Capture || defended)
-                        add(AirMissionKind.Strike, main.TargetId, main.Position, 2, main.Members);
+                        add(
+                            AirMissionKind.Strike, main.TargetId, main.Position, situation.Options.StrikeAircraft,
+                            main.Members);
                     else if (covering.Count == 0)
                         add(AirMissionKind.Transport, main.TargetId, main.Position, 1, null);
                 }

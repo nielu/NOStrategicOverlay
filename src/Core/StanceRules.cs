@@ -17,6 +17,11 @@ namespace NOStrategicOverlay.Core
         public float AttackUntil = 1f;
         public float RebuildAt = 0.5f;
         public float RebuildUntil = 0.75f;
+
+        public StanceOptions Copy()
+        {
+            return (StanceOptions)MemberwiseClone();
+        }
     }
 
     public static class StanceRules

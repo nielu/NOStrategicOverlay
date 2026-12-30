@@ -240,5 +240,14 @@ namespace NOStrategicOverlay.Core
         public float NukeSafety = 3000f;
         /// <summary>A nuclear target outlasts the last warhead in store by this much.</summary>
         public float WarheadGrace = 600f;
+        /// <summary>Aircraft wanted on each air cover, strike and DEAD mission.</summary>
+        public int CapAircraft = 2;
+        public int StrikeAircraft = 2;
+        public int DeadAircraft = 2;
+
+        public PlannerOptions Copy()
+        {
+            return (PlannerOptions)MemberwiseClone();
+        }
     }
 }

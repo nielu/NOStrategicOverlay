@@ -12,6 +12,19 @@ Each side has its own AI commander. Both run on the host, with or without player
 - **It picks a stance:** `ATTACK`, `HOLD` or `REBUILD`.
 - **It re-plans every 45 seconds** and tries not to change its mind without a good reason.
 
+### Personalities
+
+So that missions do not always open the same way, each side's commander draws a personality when the mission
+starts. It only shifts how much the commander does of what it already does. The log names each side's
+personality, and `F11` repeats it.
+
+| Personality | How it plays |
+|---|---|
+| `Balanced` | The standard numbers |
+| `Aggressive` | Attacks at slightly worse odds, waits half as long, keeps a smaller reserve and garrisons fewer bases |
+| `Cautious` | Wants better odds, sends more to defence, keeps a larger reserve and spends more on recon |
+| `AirFocused` | Asks for one more aircraft on air cover, strikes and DEAD, values factories and convoys more, scouts more and is less keen to attack under air defences |
+
 ### What it controls
 
 | | What it does | What it leaves alone |
@@ -64,6 +77,7 @@ In `BepInEx/config/com.noms.strategicoverlay.cfg` (the host's settings apply to 
 |---|---|---|
 | `[Commander] GiveOrders` | true | Ground units follow the plan |
 | `[Commander] DirectAircraft` | true | The commander chooses and steers AI aircraft |
+| `[Commander] Personality` | Random | `Random`, `Balanced`, `Aggressive`, `Cautious` or `AirFocused`, applied at mission start; a fixed one applies to both sides |
 | `[Tasks] Enabled` | true | Task board completion and rewards |
 | `[Tasks] RewardMultiplier` | 1 | Scales every reward |
 | `[Advisor] Enabled` | true | Turns the whole commander off |

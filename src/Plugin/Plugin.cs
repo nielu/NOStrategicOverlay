@@ -32,6 +32,7 @@ namespace NOStrategicOverlay
         internal static ConfigEntry<float> AdvisorTickSeconds;
         internal static ConfigEntry<bool> GiveOrders;
         internal static ConfigEntry<bool> DirectAircraft;
+        internal static ConfigEntry<PersonalityChoice> CommanderPersonality;
 
         internal static ConfigEntry<bool> TasksEnabled;
         internal static ConfigEntry<float> TaskRewardMultiplier;
@@ -74,6 +75,8 @@ namespace NOStrategicOverlay
             DirectAircraft = Config.Bind("Commander", "DirectAircraft", true,
                 "Both sides' commanders choose which AI aircraft the game puts up, within the game's own limits, "
                     + "and send them on their missions");
+            CommanderPersonality = Config.Bind("Commander", "Personality", PersonalityChoice.Random,
+                "How the commanders lean; with Random each side draws its own when the mission starts");
 
             TasksEnabled = Config.Bind("Tasks", "Enabled", true,
                 "Put up tasks for the players and pay for finished ones, when you are the host");
