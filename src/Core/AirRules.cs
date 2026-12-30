@@ -145,6 +145,16 @@ namespace NOStrategicOverlay.Core
                 built.Add(new BuiltLoadout { Id = id, Mounts = chosen.Select(m => m == null ? null : m.Id).ToArray() });
         }
 
+        /// <summary>Whether the game's AI has finished with the sortie, so that it crews no mission.</summary>
+        /// <param name="landing">Landing or parked.</param>
+        /// <param name="takenOff">It has flown, so that taxiing is the way in.</param>
+        /// <param name="delivered">It has put cargo down.</param>
+        /// <param name="delivering">Still on the delivery run.</param>
+        public static bool GoingHome(bool landing, bool taxiing, bool takenOff, bool delivered, bool delivering)
+        {
+            return landing || (taxiing && takenOff) || (delivered && !delivering);
+        }
+
         /// <summary>The most AI aircraft the game lets a side have.</summary>
         public static int Limit(int limit, int enemyPlayers, float perEnemy, int friendlyPlayers, float perFriendly)
         {

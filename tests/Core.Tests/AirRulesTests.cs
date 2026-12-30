@@ -42,6 +42,23 @@ namespace NOStrategicOverlay.Core.Tests
             return AirRules.Capability(mounts);
         }
 
+        [Theory]
+        // Landing or parked, whatever else.
+        [InlineData(true, false, false, false, false, true)]
+        // Taxiing: in after a flight, not out to its first.
+        [InlineData(false, true, true, false, false, true)]
+        [InlineData(false, true, false, false, false, false)]
+        // Its cargo delivered, unless it is still on the delivery run with more.
+        [InlineData(false, false, true, true, false, true)]
+        [InlineData(false, false, true, true, true, false)]
+        // Fighting or on its way.
+        [InlineData(false, false, true, false, false, false)]
+        public void An_aircraft_on_its_way_home_is_done(
+            bool landing, bool taxiing, bool takenOff, bool delivered, bool delivering, bool done)
+        {
+            Assert.Equal(done, AirRules.GoingHome(landing, taxiing, takenOff, delivered, delivering));
+        }
+
         [Fact]
         public void A_loadout_can_do_what_its_weapons_can()
         {

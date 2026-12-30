@@ -147,7 +147,7 @@ With `[Commander] GiveOrders = true` the host's commanders order idle ground veh
 | `Enabled` (section `Advisor`) | `true` | As host: the commander, its task board and its log lines |
 | `TickSeconds` (section `Advisor`) | `45` | Seconds between plans, 10 to 600 |
 | `GiveOrders` (section `Commander`) | `true` | As host: order idle ground vehicles of both sides |
-| `DirectAircraft` (section `Commander`) | `true` | As host: choose which AI aircraft the game puts up for both sides, within its limits |
+| `DirectAircraft` (section `Commander`) | `true` | As host: choose which AI aircraft the game puts up for both sides, within its limits, and send them on their missions |
 | `HideGameBasePopup` | `true` | Hides the game's hover popup over bases while the labels are on. It is the only place that lists hangars by type: press F10 until the labels are off to see it |
 | `RegionalZoom` | `10` | Zoom from which tags carry words and numbers, in map units per kilometre |
 | `NearZoom` | `40` | Zoom from which cards open, in the same unit |

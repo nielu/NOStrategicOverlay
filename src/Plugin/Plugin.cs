@@ -72,7 +72,8 @@ namespace NOStrategicOverlay
             GiveOrders = Config.Bind("Commander", "GiveOrders", true,
                 "Both sides' commanders order their idle ground vehicles about; a player's order always wins");
             DirectAircraft = Config.Bind("Commander", "DirectAircraft", true,
-                "Both sides' commanders choose which AI aircraft the game puts up, within the game's own limits");
+                "Both sides' commanders choose which AI aircraft the game puts up, within the game's own limits, "
+                    + "and send them on their missions");
 
             TasksEnabled = Config.Bind("Tasks", "Enabled", true,
                 "Put up tasks for the players and pay for finished ones, when you are the host");
@@ -133,6 +134,16 @@ namespace NOStrategicOverlay
             catch (System.Exception e)
             {
                 Log.LogWarning("The game picks its own aircraft: " + e.Message);
+            }
+
+            // Without it they go where the game sends them.
+            try
+            {
+                AirPilots.Install(new Harmony(Guid));
+            }
+            catch (System.Exception e)
+            {
+                Log.LogWarning("Directed aircraft fly as the game likes: " + e.Message);
             }
 
             // Without these, completed tasks go to their claimants alone.

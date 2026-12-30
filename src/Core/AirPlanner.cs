@@ -88,13 +88,18 @@ namespace NOStrategicOverlay.Core
         /// <summary>The most urgent first.</summary>
         private void AddMissions(Situation situation, Plan plan, AirPlan air, Operation threatened)
         {
-            Action<AirMissionKind, string, MapPoint, int> add = (kind, target, at, wanted) =>
+            Action<AirMissionKind, string, MapPoint, int, IEnumerable<string>> add =
+                (kind, target, at, wanted, members) =>
             {
-                if (!air.Missions.Any(m => m.Kind == kind && m.TargetId == target))
-                    air.Missions.Add(new AirMission { Kind = kind, TargetId = target, Position = at, Wanted = wanted });
+                if (air.Missions.Any(m => m.Kind == kind && m.TargetId == target))
+                    return;
+                var mission = new AirMission { Kind = kind, TargetId = target, Position = at, Wanted = wanted };
+                if (members != null)
+                    mission.Members.AddRange(members);
+                air.Missions.Add(mission);
             };
             if (threatened != null)
-                add(AirMissionKind.Cap, threatened.TargetId, threatened.Position, 2);
+                add(AirMissionKind.Cap, threatened.TargetId, threatened.Position, 2, null);
 
             var main = plan.MainAttack;
             var wasHeavy = heavy;
@@ -108,7 +113,9 @@ namespace NOStrategicOverlay.Core
                     var jam = Heavy(situation, defence, wasHeavy.Contains(defence.Name));
                     if (jam)
                         heavy.Add(defence.Name);
-                    add(jam ? AirMissionKind.Sead : AirMissionKind.Dead, defence.Name, defence.Position, jam ? 1 : 2);
+                    add(
+                        jam ? AirMissionKind.Sead : AirMissionKind.Dead, defence.Name, defence.Position, jam ? 1 : 2,
+                        (jam ? Radars(situation, defence) : defence.Members).Select(c => c.Id));
                 }
 
                 if (main.Kind != OperationKind.SuppressAirDefence)
@@ -117,14 +124,14 @@ namespace NOStrategicOverlay.Core
                     var radius = site == null ? situation.Input.Intel.SiteRadius : situation.Radius(site);
                     var defended = situation.Defenders(main.Position, radius) > 0f;
                     if (main.Kind != OperationKind.Capture || defended)
-                        add(AirMissionKind.Strike, main.TargetId, main.Position, 2);
+                        add(AirMissionKind.Strike, main.TargetId, main.Position, 2, main.Members);
                     else if (covering.Count == 0)
-                        add(AirMissionKind.Transport, main.TargetId, main.Position, 1);
+                        add(AirMissionKind.Transport, main.TargetId, main.Position, 1, null);
                 }
             }
             var recon = plan.Operations.FirstOrDefault(o => o.Kind == OperationKind.Recon);
             if (recon != null)
-                add(AirMissionKind.Recon, recon.TargetId, recon.Position, 1);
+                add(AirMissionKind.Recon, recon.TargetId, recon.Position, 1, null);
         }
 
         /// <summary>

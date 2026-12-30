@@ -15,7 +15,7 @@ namespace NOStrategicOverlay
     /// <summary>
     /// Runs both sides' commanders on the host, one step a frame, and holds their plans and task boards.
     /// What it does to the game: orders idle vehicles (GroundOrderRunner), chooses the AI aircraft that are put
-    /// up (AirCommand), pays for finished tasks and tells those paid.
+    /// up and where they fly (AirCommand, AirPilots), pays for finished tasks and tells those paid.
     /// </summary>
     internal class AdvisorHost
     {
@@ -29,6 +29,8 @@ namespace NOStrategicOverlay
         /// <summary>Between orders, and after one that was slow: each can cost a road search.</summary>
         private const float OrderSeconds = 0.1f;
         private const float SlowOrderSeconds = 0.5f;
+        /// <summary>How often directed aircraft are looked at.</summary>
+        private const float SteerSeconds = 1f;
         private const double SlowOrder = 10;
         /// <summary>After orders failed altogether.</summary>
         private const float RetryOrderSeconds = 60f;
@@ -81,6 +83,7 @@ namespace NOStrategicOverlay
         private float nextWatch;
         private float nextCheck;
         private float nextOrder;
+        private float nextSteer;
         private int nextSide;
 
         /// <summary>Goes up whenever there is something new to show, or nothing any more.</summary>
@@ -143,6 +146,7 @@ namespace NOStrategicOverlay
                     Do(work, now);
                 StepRoads();
                 StepOrders(now);
+                StepAircraft(now);
                 if (now >= nextWatch)
                 {
                     nextWatch = now + WatchSeconds;
@@ -153,6 +157,7 @@ namespace NOStrategicOverlay
             {
                 LogOnce("update", e);
                 ReleaseOrders("an error");
+                AirPilots.ReleaseAll(null, "an error");
             }
         }
 
@@ -160,6 +165,7 @@ namespace NOStrategicOverlay
         public void Shutdown()
         {
             ReleaseOrders("shutting down");
+            AirPilots.ReleaseAll(null, "shutting down");
         }
 
         private static bool Ordering
@@ -218,6 +224,31 @@ namespace NOStrategicOverlay
                 LogOnce("orders", e);
                 ReleaseOrders("an error");
                 nextCheck = nextOrder = now + RetryOrderSeconds;
+            }
+        }
+
+        private void StepAircraft(float now)
+        {
+            if (now < nextSteer)
+                return;
+            nextSteer = now + SteerSeconds;
+            if (!Directing)
+            {
+                AirPilots.ReleaseAll(null, "direction is off");
+                return;
+            }
+            foreach (var side in ticking)
+            {
+                try
+                {
+                    if (side.Hq != null)
+                        side.Air.Steer(side.Hq, units, now);
+                }
+                catch (Exception e)
+                {
+                    LogOnce("steering " + side.Name, e);
+                    AirPilots.ReleaseAll(side.Air, "an error");
+                }
             }
         }
 
@@ -481,6 +512,8 @@ namespace NOStrategicOverlay
         private void Forget()
         {
             ReleaseOrders("mission or side changed");
+            AirPilots.ReleaseAll(null, "mission or side changed");
+            nextSteer = 0f;
             nextCheck = 0f;
             nextOrder = 0f;
             schedule.Reset();
@@ -511,6 +544,7 @@ namespace NOStrategicOverlay
             if (side.Hq == null)
             {
                 side.Orders.ReleaseAll("the side is gone");
+                side.Air.Cancel();
                 return;
             }
             switch (work.Step)
@@ -570,7 +604,10 @@ namespace NOStrategicOverlay
             ticking.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
             graph = read;
             foreach (var side in sides.Values.Where(s => !ticking.Contains(s)))
+            {
                 side.Orders.ReleaseAll("the side is gone");
+                side.Air.Cancel();
+            }
             schedule.SetSides(ticking.Count);
         }
 
@@ -637,6 +674,9 @@ namespace NOStrategicOverlay
                 side.Air.Cancel();
                 throw;
             }
+            // What the missions are to hit is found by id.
+            if (Directing)
+                Run("units", () => units.Refresh());
             // Two plans missed and the game has its aircraft back.
             side.Air.Take(plan.Air, input.Air, Time.timeSinceLevelLoad, 2f * Plugin.AdvisorTickSeconds.Value);
             side.Plan = plan;

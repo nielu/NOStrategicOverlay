@@ -35,6 +35,7 @@ namespace NOStrategicOverlay
         }
 
         private readonly SpawnBook book = new SpawnBook();
+        private readonly AirDirector director = new AirDirector();
         private readonly Dictionary<string, MapPoint> missions = new Dictionary<string, MapPoint>();
         private Dictionary<string, Entry> catalogue;
 
@@ -78,12 +79,42 @@ namespace NOStrategicOverlay
             foreach (var mission in plan.Missions)
                 missions[mission.Key] = mission.Position;
             book.Order(plan, force.Types, now, life);
+            director.Take(plan, force.Flying.Select(u => u.Id), now, life);
         }
 
-        /// <summary>The game spawns as it likes until the next plan.</summary>
+        /// <summary>The game spawns, and flies its aircraft, as it likes until the next plan.</summary>
         public void Cancel()
         {
             book.Cancel();
+            director.Cancel();
+            AirPilots.ReleaseAll(this, "no plan");
+        }
+
+        /// <summary>Keeps the aircraft on their missions and lets go of those that are done. Call often.</summary>
+        public void Steer(FactionHQ hq, UnitIndex units, float now)
+        {
+            var flying = Look(hq, now);
+            var directions = director.Directions(flying, now, id =>
+            {
+                Unit unit;
+                // Null once the game has removed the object.
+                return units.TryGet(id, out unit) && (unit == null || unit.disabled);
+            });
+            var spent = new HashSet<string>(flying.Where(u => u.Spent).Select(u => u.Id), StringComparer.Ordinal);
+            var alive = new HashSet<Aircraft>();
+            foreach (var aircraft in Active(hq))
+            {
+                if (aircraft == null)
+                    continue;
+                alive.Add(aircraft);
+                var id = IntelReader.IdOf(aircraft);
+                AirMission mission;
+                if (directions.TryGetValue(id, out mission) && AirPilots.AiFlown(aircraft))
+                    AirPilots.Direct(this, aircraft, mission, units, now);
+                else
+                    AirPilots.Release(aircraft, spent.Contains(id) ? "out of stores or fuel, or going home" : "mission over");
+            }
+            AirPilots.Keep(this, alive);
         }
 
         /// <summary>The game's turn to put up an aircraft. True if the game is not to do it itself.</summary>
@@ -163,13 +194,28 @@ namespace NOStrategicOverlay
             return book.Observe(seen, now);
         }
 
-        /// <summary>Out of something or low on fuel: the game's AI then goes home.</summary>
+        /// <summary>Out of something or low on fuel, which sends the game's AI home, or already going.</summary>
         private static bool Spent(Aircraft aircraft)
         {
             return aircraft.disabled
+                || GoingHome(aircraft)
                 || aircraft.GetFuelLevel() < aircraft.definition.aircraftParameters.lowFuelThreshold
                 || aircraft.weaponStations.Any(s => s.WeaponInfo != null && !s.WeaponInfo.sling
                     && !s.WeaponInfo.jato && s.Ammo <= 0);
+        }
+
+        private static bool GoingHome(Aircraft aircraft)
+        {
+            var pilot = aircraft.pilots != null && aircraft.pilots.Length > 0 ? aircraft.pilots[0] : null;
+            if (pilot == null)
+                return false;
+            var state = pilot.currentState;
+            var flight = pilot.flightInfo;
+            return AirRules.GoingHome(
+                state is AIPilotLandingState || state is AIPilotShortLandingState || state is AIHeloLandingState
+                    || state is PilotParkedState,
+                state is AIPilotTaxiState, flight.HasTakenOff, flight.LastCargoDelivery != 0f,
+                state is AIHeloTransportState);
         }
 
         /// <summary>The game's own list, which its limit counts.</summary>

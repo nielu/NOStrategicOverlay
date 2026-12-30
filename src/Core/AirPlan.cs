@@ -12,6 +12,8 @@ namespace NOStrategicOverlay.Core
         public int Wanted;
         /// <summary>AirUnit ids on it.</summary>
         public List<string> Aircraft = new List<string>();
+        /// <summary>Unit ids it is to hit, or for Sead to jam.</summary>
+        public List<string> Members = new List<string>();
 
         public string Key { get { return Kind + ":" + TargetId; } }
     }

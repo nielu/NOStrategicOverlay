@@ -64,6 +64,31 @@ namespace NOStrategicOverlay.Core.Tests
         }
 
         [Fact]
+        public void A_mission_names_what_it_is_to_hit_or_jam()
+        {
+            var sam = Covered(antiAir: 1f);
+            var light = world.Tick();
+
+            Assert.Equal(new[] { "sam" }, Mission(light, AirMissionKind.Dead).Members);
+
+            sam.Strength = new Strength(30f, 3f, 0f);
+            var heavy = world.Tick(20f);
+
+            Assert.Equal(new[] { "sam" }, Mission(heavy, AirMissionKind.Sead).Members);
+        }
+
+        [Fact]
+        public void A_strike_mission_names_the_targets_of_the_attack()
+        {
+            Covered();
+
+            var plan = world.Tick();
+
+            Assert.NotEmpty(plan.MainAttack.Members);
+            Assert.Equal(plan.MainAttack.Members, Mission(plan, AirMissionKind.Strike).Members);
+        }
+
+        [Fact]
         public void Nothing_to_do_asks_for_no_aircraft()
         {
             var plan = world.Tick();
