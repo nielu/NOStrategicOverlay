@@ -46,6 +46,9 @@ namespace NOStrategicOverlay
                         // The type's strength: the live one may have changed since it was seen.
                         Strength = StrengthOf(unit, unit.definition.captureStrength),
                         Position = ToPoint(info.lastKnownPosition),
+                        // The weapons are the type's too.
+                        GroundRange = GroundRangeOf(unit),
+                        AirRange = unit.GetMaxRangeAntiAir(),
                         LastSeen = info.lastSpottedTime
                     });
                 }
@@ -71,7 +74,9 @@ namespace NOStrategicOverlay
                         Id = IdOf(unit),
                         Class = kind,
                         Strength = StrengthOf(unit, unit.CaptureStrength),
-                        Position = ToPoint(unit.GlobalPosition())
+                        Position = ToPoint(unit.GlobalPosition()),
+                        // The game gives km/h.
+                        TopSpeed = unit is GroundVehicle ? unit.GetTopSpeed() / 3.6f : 0f
                     });
                 }
                 catch (Exception e)
@@ -115,6 +120,17 @@ namespace NOStrategicOverlay
         {
             var role = unit.definition.roleIdentity;
             return Strength.Of(role.antiSurface, role.antiAir, unit.GetMaxRangeAntiAir(), Mathf.Max(0f, capture));
+        }
+
+        private static float GroundRangeOf(Unit unit)
+        {
+            var range = 0f;
+            foreach (var station in unit.weaponStations)
+            {
+                if (station.WeaponInfo.effectiveness.antiSurface > 0f)
+                    range = Mathf.Max(range, station.WeaponInfo.targetRequirements.maxRange);
+            }
+            return range;
         }
 
         private static void LogOnce(Exception e)
