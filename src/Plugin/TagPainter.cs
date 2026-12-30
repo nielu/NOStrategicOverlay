@@ -55,7 +55,8 @@ namespace NOStrategicOverlay
             var width = ChipWidth(chip, pip);
             var back = chip.Style == ChipStyle.Request ? Palette.Amber
                 : chip.Style == ChipStyle.Defend ? Palette.Enemy
-                : chip.Style == ChipStyle.Capture ? Palette.CaptureBack : Palette.ObjectiveBack;
+                : chip.Style == ChipStyle.Capture ? Palette.CaptureBack
+                : chip.Style == ChipStyle.Command ? Palette.CommandBack : Palette.ObjectiveBack;
             var text = chip.Style == ChipStyle.Request ? Palette.OnAmber : Color.white;
             var plate = panel.Box(x, y, width, ChipHeight, back, Sprites.Box(3f, false));
             if (chip.Style == ChipStyle.Defend)

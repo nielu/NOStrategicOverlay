@@ -110,7 +110,7 @@ namespace NOStrategicOverlay
         }
 
         /// <summary>The same as MissionReader's sites and targets.</summary>
-        private static string IdOf(Unit unit)
+        internal static string IdOf(Unit unit)
         {
             return string.IsNullOrEmpty(unit.UniqueName) ? unit.persistentID.ToString() : unit.UniqueName;
         }

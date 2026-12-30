@@ -5,8 +5,8 @@ namespace NOStrategicOverlay.Core
 {
     public enum Glyph { Wrench, Ammo, Shield, Flag, Objective, Factory, Warhead, Hangar, Buildings }
 
-    /// <summary>Amber, solid red, blue progress, gold progress.</summary>
-    public enum ChipStyle { Request, Defend, Capture, Objective }
+    /// <summary>Amber, solid red, blue progress, gold progress, teal for the advisor.</summary>
+    public enum ChipStyle { Request, Defend, Capture, Objective, Command }
 
     /// <summary>One request or objective.</summary>
     public class Chip
@@ -117,6 +117,7 @@ namespace NOStrategicOverlay.Core
                     Value = label.Contest.CapturePercent + "%", Progress = label.Contest.CaptureProgress
                 });
             }
+            chips.AddRange(label.Commands);
             return chips;
         }
 
@@ -130,7 +131,8 @@ namespace NOStrategicOverlay.Core
             foreach (var chip in Chips(label, label.ObjectiveInTag))
             {
                 tag.Head.Add(new Token { Kind = TokenKind.Chip, Chip = chip });
-                var rearm = chip.Icon == Glyph.Ammo ? Request(label, RequestKind.Rearm) : null;
+                var rearm = chip.Icon == Glyph.Ammo && chip.Style != ChipStyle.Command
+                    ? Request(label, RequestKind.Rearm) : null;
                 if (!far && rearm != null && rearm.Served > 0)
                     tag.Head.Add(Note(OnTheWay(rearm.Served)));
             }

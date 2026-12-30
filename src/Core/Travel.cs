@@ -44,8 +44,8 @@ namespace NOStrategicOverlay.Core
     {
         /// <summary>Further requests are dropped; they are asked for again on a later tick.</summary>
         public const int MaxPending = 64;
-        private const double Interval = 0.25;
-        private const double SlowSearch = 0.01;
+        private const double Interval = 1;
+        private const double SlowSearch = 0.005;
         private const double LongestWait = 5;
 
         private struct Request
@@ -76,6 +76,9 @@ namespace NOStrategicOverlay.Core
 
         public int Pending { get { return queue.Count; } }
         public double LastSearchSeconds { get; private set; }
+        public int Searches { get; private set; }
+        public double AverageSearchSeconds { get { return Searches == 0 ? 0 : totalSeconds / Searches; } }
+        private double totalSeconds;
 
         public Route Route(MapPoint from, MapPoint to)
         {
@@ -105,6 +108,8 @@ namespace NOStrategicOverlay.Core
             measured[key] = route;
             (route.Reachable ? reached : cutOff).Add((key.Item3, key.Item4));
             LastSearchSeconds = clock() - start;
+            Searches++;
+            totalSeconds += LastSearchSeconds;
             next = start + (LastSearchSeconds > SlowSearch
                 ? Math.Min(LongestWait, Interval * LastSearchSeconds / SlowSearch) : Interval);
             return true;

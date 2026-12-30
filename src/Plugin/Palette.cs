@@ -21,6 +21,7 @@ namespace NOStrategicOverlay
         public static readonly Color CaptureFill = Rgb(0x1f5f9c);
         public static readonly Color ObjectiveBack = Rgb(0x1c1706);
         public static readonly Color ObjectiveFill = Rgb(0x7a6418);
+        public static readonly Color CommandBack = Rgb(0x0f6b5c);
         public static readonly Color Empty = Rgb(0x2c3742);
         public static readonly Color Lost = Rgb(0x39444e);
         public static readonly Color Rule = Rgb(0x23303b);

@@ -43,7 +43,7 @@ namespace NOStrategicOverlay.Core.Tests
         }
 
         [Fact]
-        public void Step_SearchesOnceAQuarterSecondAndEachRouteOnce()
+        public void Step_SearchesOnceASecondAndEachRouteOnce()
         {
             var cache = Cache();
             for (var i = 1; i <= 3; i++)
@@ -54,19 +54,19 @@ namespace NOStrategicOverlay.Core.Tests
 
             Assert.Equal(3, cache.Pending);
             Assert.True(StepAt(cache, 1.0));
-            Assert.False(StepAt(cache, 1.2));
+            Assert.False(StepAt(cache, 1.9));
             Assert.Single(measured);
             Assert.False(cache.Route(Start, new MapPoint(1000f, 0f)).Estimated);
             Assert.True(cache.Route(Start, new MapPoint(3000f, 0f)).Estimated);
-            Assert.True(StepAt(cache, 1.25));
-            Assert.True(StepAt(cache, 1.5));
+            Assert.True(StepAt(cache, 2.0));
+            Assert.True(StepAt(cache, 3.0));
             Assert.False(StepAt(cache, 9.0));
             Assert.Equal(3, measured.Count);
         }
 
         [Theory]
-        [InlineData(0.01, 0.25)]
-        [InlineData(0.04, 1.0)]
+        [InlineData(0.005, 1.0)]
+        [InlineData(0.01, 2.0)]
         [InlineData(2.0, 5.0)]
         public void Step_BacksOffAfterASlowSearch(double takes, double wait)
         {
@@ -80,6 +80,21 @@ namespace NOStrategicOverlay.Core.Tests
             Assert.Equal(takes, cache.LastSearchSeconds, 6);
             Assert.False(StepAt(cache, 10.0 + wait - 0.001));
             Assert.True(StepAt(cache, 10.0 + wait + 0.001));
+        }
+
+        [Fact]
+        public void SearchTimesAreAveraged()
+        {
+            var cache = Cache();
+            cache.Route(Start, new MapPoint(1000f, 0f));
+            cache.Route(Start, new MapPoint(2000f, 0f));
+            searchTakes = 0.01;
+            StepAt(cache, 10.0);
+            searchTakes = 0.03;
+            StepAt(cache, 20.0);
+
+            Assert.Equal(2, cache.Searches);
+            Assert.Equal(0.02, cache.AverageSearchSeconds, 6);
         }
 
         [Fact]

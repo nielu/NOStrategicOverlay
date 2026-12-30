@@ -2,6 +2,7 @@ using BepInEx;
 using BepInEx.Configuration;
 using BepInEx.Logging;
 using HarmonyLib;
+using NOStrategicOverlay.Core;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -26,6 +27,8 @@ namespace NOStrategicOverlay
         internal static ConfigEntry<float> RegionalZoom;
         internal static ConfigEntry<float> NearZoom;
         internal static ConfigEntry<float> LabelScale;
+        internal static ConfigEntry<bool> AdvisorEnabled;
+        internal static ConfigEntry<float> AdvisorTickSeconds;
 
         private static OverlayHelper helper;
 
@@ -52,6 +55,11 @@ namespace NOStrategicOverlay
                 "Map zoom, in canvas units per kilometre, from which full cards open");
             LabelScale = Config.Bind("Labels", "LabelScale", 1f, new ConfigDescription(
                 "Size of tags and cards", new AcceptableValueRange<float>(0.5f, 3f)));
+
+            AdvisorEnabled = Config.Bind("Advisor", "Enabled", true,
+                "Show a commander's plan, only when you are the host; it gives no orders");
+            AdvisorTickSeconds = Config.Bind("Advisor", "TickSeconds", 45f, new ConfigDescription(
+                "Seconds between plans", new AcceptableValueRange<float>(AdvisorSchedule.MinimumTick, 600f)));
 
             OrderExperiment.Bind(Config);
 

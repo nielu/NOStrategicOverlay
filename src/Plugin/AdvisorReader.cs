@@ -1,0 +1,170 @@
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Reflection;
+using HarmonyLib;
+using NOStrategicOverlay.Core;
+
+namespace NOStrategicOverlay
+{
+    /// <summary>
+    /// What the advisor needs about one side's own things, on the host: which vehicles are spoken for and
+    /// what waits for ammo or repair. Only reads.
+    /// </summary>
+    internal static class AdvisorReader
+    {
+        private static readonly FieldInfo WaypointsField = AccessTools.Field(typeof(GroundVehicle), "savedWaypoints");
+        /// <summary>
+        /// Set by a player's order and by a mission waypoint, and cleared once there (unless the type holds
+        /// where it was sent) or when a hold is released; until then the game does not re-target the vehicle.
+        /// </summary>
+        private static readonly FieldInfo CommandedField =
+            AccessTools.Field(typeof(GroundVehicle), "commandedDestination");
+        private static readonly HashSet<string> Logged = new HashSet<string>();
+
+        /// <summary>
+        /// Own ground vehicles that are holding, have mission waypoints to come, are under a player's or the
+        /// mission's order or the experiment's, or drive themselves to rearm, repair or collect wrecks.
+        /// </summary>
+        public static HashSet<string> Busy(FactionHQ hq)
+        {
+            if (WaypointsField == null)
+                LogOnce("GroundVehicle.savedWaypoints not found: vehicles with mission waypoints count as free");
+            if (CommandedField == null)
+                LogOnce("GroundVehicle.commandedDestination not found: vehicles a player ever ordered count as busy");
+            var busy = new HashSet<string>();
+            foreach (var unit in UnitRegistry.allUnits)
+            {
+                var vehicle = unit as GroundVehicle;
+                if (vehicle == null || vehicle.disabled || vehicle.definition == null || vehicle.NetworkHQ != hq)
+                    continue;
+                try
+                {
+                    if (IsBusy(vehicle))
+                        busy.Add(IntelReader.IdOf(vehicle));
+                }
+                catch (Exception e)
+                {
+                    // Left alone when it cannot be told.
+                    busy.Add(IntelReader.IdOf(vehicle));
+                    LogOnce("A vehicle counts as busy, it cannot be read: " + e.Message);
+                }
+            }
+            return busy;
+        }
+
+        private static bool IsBusy(GroundVehicle vehicle)
+        {
+            if (vehicle.GetHoldPosition() || OrderExperiment.Holds(vehicle))
+                return true;
+            var waypoints = WaypointsField == null ? null : WaypointsField.GetValue(vehicle) as ICollection;
+            if (waypoints != null && waypoints.Count > 0)
+                return true;
+            if (CommandedField != null
+                ? (bool)CommandedField.GetValue(vehicle)
+                : vehicle.UnitCommand != null && vehicle.UnitCommand.GetCommandCached().FromPlayer)
+                return true;
+            return vehicle.GetComponentInChildren<RearmVehicleAI>(true) != null
+                || vehicle.GetComponentInChildren<Repairer>(true) != null
+                || vehicle.GetComponentInChildren<WreckCollector>(true) != null;
+        }
+
+        /// <summary>Type names by id of what the side has or tracks, to put a name to a target.</summary>
+        public static void Names(FactionHQ hq, Dictionary<string, string> names)
+        {
+            foreach (var info in hq.trackingDatabase.Values)
+            {
+                Unit unit;
+                if (info.TryGetUnit(out unit) && unit != null && unit.definition != null)
+                    names[IntelReader.IdOf(unit)] = unit.definition.unitName;
+            }
+            foreach (var unit in UnitRegistry.allUnits)
+            {
+                if (unit != null && unit.definition != null && unit.NetworkHQ == hq)
+                    names[IntelReader.IdOf(unit)] = unit.definition.unitName;
+            }
+        }
+
+        public static List<SupportNeed> Needs(FactionHQ hq, List<MissionSite> sites, float radius)
+        {
+            return SupportNeeds.From(Waiting(hq), Damaged(hq), sites, hq.faction.factionName, radius);
+        }
+
+        private static List<RearmWait> Waiting(FactionHQ hq)
+        {
+            var found = new List<RearmWait>();
+            var controller = hq.RearmMissionController;
+            if (controller == null)
+                return found;
+            var served = new HashSet<Unit>();
+            foreach (var mission in controller.RearmersWithMissions)
+            {
+                if (mission.RequesterUnit != null)
+                    served.Add(mission.RequesterUnit);
+            }
+            var seen = new HashSet<Unit>();
+            foreach (var unit in controller.UnitsNeedingRearm)
+            {
+                // As the overlay: nothing can be ferried to aircraft.
+                if (unit == null || unit is Aircraft || unit.disabled || !seen.Add(unit))
+                    continue;
+                found.Add(new RearmWait { Position = ToPoint(unit.GlobalPosition()), Served = served.Contains(unit) });
+            }
+            return found;
+        }
+
+        /// <summary>Airbases by their buildings, factories outside them one by one.</summary>
+        private static List<DamagedSite> Damaged(FactionHQ hq)
+        {
+            var found = new List<DamagedSite>();
+            var inBases = new HashSet<Building>();
+            foreach (var entry in FactionRegistry.airbaseLookup)
+            {
+                var airbase = entry.Value;
+                if (airbase == null || airbase.center == null || airbase.disabled)
+                    continue;
+                var count = 0;
+                foreach (var building in airbase.buildings)
+                {
+                    if (building == null)
+                        continue;
+                    inBases.Add(building);
+                    if (building.disabled && building.IsRepairable())
+                        count++;
+                }
+                if (count > 0 && airbase.CurrentHQ == hq)
+                {
+                    found.Add(new DamagedSite
+                    {
+                        Id = entry.Key, Position = ToPoint(airbase.center.GlobalPosition()), Count = count
+                    });
+                }
+            }
+            foreach (var persistent in UnitRegistry.persistentUnitLookup.Values)
+            {
+                var building = persistent.unit as Building;
+                Factory factory;
+                if (building == null || !building.disabled || building.NetworkHQ != hq || inBases.Contains(building)
+                    || !building.TryGetComponent(out factory) || factory.factoryType == Factory.FactoryType.None
+                    || !building.IsRepairable())
+                    continue;
+                found.Add(new DamagedSite
+                {
+                    Id = IntelReader.IdOf(building), Position = ToPoint(building.GlobalPosition()), Count = 1
+                });
+            }
+            return found;
+        }
+
+        private static void LogOnce(string message)
+        {
+            if (Logged.Add(message))
+                Plugin.Log.LogWarning("[advisor] " + message);
+        }
+
+        private static MapPoint ToPoint(GlobalPosition position)
+        {
+            return new MapPoint(position.x, position.z);
+        }
+    }
+}

@@ -103,7 +103,7 @@ namespace NOStrategicOverlay
             return found == null ? null : found.Name;
         }
 
-        private static string NameOf(string key, Airbase airbase)
+        internal static string NameOf(string key, Airbase airbase)
         {
             var name = airbase.SavedAirbase.DisplayName;
             if (!string.IsNullOrEmpty(name))

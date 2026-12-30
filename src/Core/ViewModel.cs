@@ -92,6 +92,10 @@ namespace NOStrategicOverlay.Core
         /// <summary>Soonest first.</summary>
         public List<Delivery> Deliveries = new List<Delivery>();
         public List<DestroyedFactory> Destroyed = new List<DestroyedFactory>();
+        /// <summary>What the advisor's plan has to say about the place.</summary>
+        public List<Chip> Commands = new List<Chip>();
+        /// <summary>A marker that no tag folds for: an assembly point.</summary>
+        public bool GivesWay;
         /// <summary>Higher wins when tags collide.</summary>
         public int Priority;
 

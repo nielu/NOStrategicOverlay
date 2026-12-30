@@ -15,6 +15,8 @@ namespace NOStrategicOverlay
         private readonly RefreshSchedule schedule = new RefreshSchedule();
         private readonly LabelRenderer overlay = new LabelRenderer();
         private readonly LogisticsSection logistics = new LogisticsSection();
+        private readonly AdvisorHost advisor = new AdvisorHost();
+        private readonly CommandSection command = new CommandSection();
         /// <summary>Static so that the popup patch can read it.</summary>
         internal static LabelMode Mode { get; private set; }
 
@@ -33,8 +35,11 @@ namespace NOStrategicOverlay
                     Plugin.Log.LogInfo("Labels: " + Mode);
                 }
                 if (Input.GetKeyDown(Plugin.DumpKey.Value))
+                {
                     DebugDump.Run(Plugin.Log, Plugin.RevealAllWhenHost.Value, Plugin.ClusterDistance.Value,
                         overlay.ViewInfo);
+                    advisor.Dump(Plugin.Log);
+                }
                 Refresh();
             }
             catch (Exception e)
@@ -49,10 +54,20 @@ namespace NOStrategicOverlay
             {
                 Report(e);
             }
+            // Catches its own failures.
+            advisor.Update();
             // Apart from the labels, so that a failure in one does not stop the other.
             try
             {
                 logistics.Update(Time.unscaledTime);
+            }
+            catch (Exception e)
+            {
+                Report(e);
+            }
+            try
+            {
+                command.Update(Time.unscaledTime, advisor, logistics.Root);
             }
             catch (Exception e)
             {
@@ -93,12 +108,22 @@ namespace NOStrategicOverlay
             if (!showing)
                 return;
 
-            overlay.SetLabels(OverlayBuilder.Build(world, new OverlayOptions
+            var labels = OverlayBuilder.Build(world, new OverlayOptions
             {
                 RevealAll = OverlayRules.EffectiveReveal(Plugin.RevealAllWhenHost.Value, GameReader.IsHost),
                 ClusterDistance = Plugin.ClusterDistance.Value,
                 Mode = Mode
-            }));
+            });
+            // The labels stay if the plan cannot be put on them.
+            try
+            {
+                advisor.Decorate(labels);
+            }
+            catch (Exception e)
+            {
+                Report(e);
+            }
+            overlay.SetLabels(labels);
         }
 
         private void Report(Exception e)

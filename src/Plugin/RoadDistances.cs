@@ -24,6 +24,9 @@ namespace NOStrategicOverlay
         private static bool failed;
         /// <summary>The cost of a search on this network has been logged.</summary>
         private static bool timed;
+        /// <summary>Searches after which their average cost is logged.</summary>
+        private const int AveragedSearches = 20;
+        private static bool averaged;
 
         /// <summary>For the mission that is running; ask again rather than keeping it.</summary>
         public static IDistanceProvider Current
@@ -39,6 +42,7 @@ namespace NOStrategicOverlay
                     nodes = count;
                     cache = new RoadCache(Measure, () => Clock.Elapsed.TotalSeconds);
                     timed = false;
+                    averaged = false;
                 }
                 return cache;
             }
@@ -48,11 +52,24 @@ namespace NOStrategicOverlay
         public static void Step()
         {
             if (cache == null || cache.Pending == 0 || !MissionManager.IsRunning || Current != cache
-                || !cache.Step() || timed)
+                || !cache.Step())
                 return;
-            timed = true;
-            Plugin.Log.LogInfo("Road search: " + nodes + " nodes, "
-                + (cache.LastSearchSeconds * 1000).ToString("0.0", CultureInfo.InvariantCulture) + " ms");
+            if (!timed)
+            {
+                timed = true;
+                Plugin.Log.LogInfo("Road search: " + nodes + " nodes, " + Milliseconds(cache.LastSearchSeconds));
+            }
+            if (!averaged && cache.Searches >= AveragedSearches)
+            {
+                averaged = true;
+                Plugin.Log.LogInfo("Road search: average " + Milliseconds(cache.AverageSearchSeconds) + " over "
+                    + cache.Searches);
+            }
+        }
+
+        private static string Milliseconds(double seconds)
+        {
+            return (seconds * 1000).ToString("0.0", CultureInfo.InvariantCulture) + " ms";
         }
 
         private static Route Measure(MapPoint from, MapPoint to)

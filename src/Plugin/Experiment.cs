@@ -47,6 +47,12 @@ namespace NOStrategicOverlay
         }
 
         private static readonly Dictionary<Unit, Tracked> Orders = new Dictionary<Unit, Tracked>();
+
+        /// <summary>The unit is under an order of the harness.</summary>
+        internal static bool Holds(Unit unit)
+        {
+            return Orders.ContainsKey(unit);
+        }
         private static readonly List<Tracked> Scratch = new List<Tracked>();
         private static readonly Dictionary<Type, FieldInfo> TargetFields = new Dictionary<Type, FieldInfo>();
 

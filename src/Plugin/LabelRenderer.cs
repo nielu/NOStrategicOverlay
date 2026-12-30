@@ -302,7 +302,7 @@ namespace NOStrategicOverlay
                     box.Folded = view.RectOf(view.Folded, site, factor);
 
                 var radius = label.Kind == SiteKind.Airbase ? (icons ? iconRadius : 0f) : 12f * factor;
-                if (radius > 0)
+                if (radius > 0 && !label.GivesWay)
                 {
                     obstacles.Add(new MapObstacle
                     {

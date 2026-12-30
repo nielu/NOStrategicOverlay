@@ -28,7 +28,7 @@ namespace NOStrategicOverlay
         private static readonly FieldInfo ItemPrefabField =
             AccessTools.Field(typeof(ObjectiveInfoList_ObjEntry), "itemPrefab");
 
-        private class Row
+        internal class Row
         {
             public GameObject Object;
             public TMP_Text Name;
@@ -46,6 +46,9 @@ namespace NOStrategicOverlay
         private bool described;
         private float nextRefresh;
 
+        /// <summary>The section's object, null before it is first shown.</summary>
+        public RectTransform Root { get { return root; } }
+
         /// <summary>Call every frame; reads the game only while the OBJ tab is on screen.</summary>
         public void Update(float now)
         {
@@ -56,8 +59,7 @@ namespace NOStrategicOverlay
                 nextRefresh = 0f;
                 return;
             }
-            var panel = Read<GameObject>(PanelField, list, "objectiveInfo");
-            if (!panel.activeInHierarchy)
+            if (!Open(list))
             {
                 // Refreshed as soon as it opens again.
                 nextRefresh = 0f;
@@ -71,7 +73,7 @@ namespace NOStrategicOverlay
 
         private void Refresh(ObjectiveInfoList list)
         {
-            var container = (RectTransform)Read<Transform>(ContainerField, list, "container");
+            var container = Container(list);
             var map = SceneSingleton<DynamicMap>.i;
             WorldSnapshot world;
             if (map == null || !GameReader.TryRead(out world))
@@ -136,11 +138,53 @@ namespace NOStrategicOverlay
                 UnityEngine.Object.Destroy(root.gameObject);
             rows.Clear();
 
-            var entry = Read<GameObject>(EntryPrefabField, list, "objectivePrefab").GetComponent<ObjectiveInfoList_ObjEntry>();
-            var prefab = Read<ObjectiveInfoList_Item>(ItemPrefabField, entry, "itemPrefab");
+            var prefab = RowPrefab(list);
             Describe(container, prefab);
+            var section = CreateSection("[NOStrategicOverlay] logistics", container);
 
-            var created = new GameObject("[NOStrategicOverlay] logistics", typeof(RectTransform));
+            try
+            {
+                header = CreateTitle(prefab, section);
+                header.Button.onClick.AddListener(() =>
+                {
+                    collapsed = !collapsed;
+                    nextRefresh = 0f;
+                });
+                // Text is rendered at half size: these add up to the 640 units of the game's three columns.
+                for (var i = 0; i < MaxRows; i++)
+                    rows.Add(CreateTargetRow(prefab, section, 170f, 310f, 160f));
+                more = CreateTitle(prefab, section);
+            }
+            catch
+            {
+                UnityEngine.Object.Destroy(section.gameObject);
+                throw;
+            }
+            root = section;
+        }
+
+        /// <summary>Whether the OBJ tab is on screen.</summary>
+        internal static bool Open(ObjectiveInfoList list)
+        {
+            return Read<GameObject>(PanelField, list, "objectiveInfo").activeInHierarchy;
+        }
+
+        internal static RectTransform Container(ObjectiveInfoList list)
+        {
+            return (RectTransform)Read<Transform>(ContainerField, list, "container");
+        }
+
+        internal static ObjectiveInfoList_Item RowPrefab(ObjectiveInfoList list)
+        {
+            var entry = Read<GameObject>(EntryPrefabField, list, "objectivePrefab")
+                .GetComponent<ObjectiveInfoList_ObjEntry>();
+            return Read<ObjectiveInfoList_Item>(ItemPrefabField, entry, "itemPrefab");
+        }
+
+        /// <summary>An empty column of rows at the end of the tab.</summary>
+        internal static RectTransform CreateSection(string name, RectTransform container)
+        {
+            var created = new GameObject(name, typeof(RectTransform));
             created.layer = container.gameObject.layer;
             var section = (RectTransform)created.transform;
             section.SetParent(container, false);
@@ -152,34 +196,17 @@ namespace NOStrategicOverlay
             layout.childControlHeight = false;
             layout.childForceExpandHeight = false;
             created.AddComponent<ContentSizeFitter>().verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-
-            try
-            {
-                header = CreateTitle(prefab, section);
-                header.Button.onClick.AddListener(() =>
-                {
-                    collapsed = !collapsed;
-                    nextRefresh = 0f;
-                });
-                for (var i = 0; i < MaxRows; i++)
-                    rows.Add(CreateRequestRow(prefab, section));
-                more = CreateTitle(prefab, section);
-            }
-            catch
-            {
-                UnityEngine.Object.Destroy(created);
-                throw;
-            }
-            root = section;
+            return section;
         }
 
-        private static Row CreateRequestRow(ObjectiveInfoList_Item prefab, Transform parent)
+        /// <summary>A row of three columns that centres the map on its Target when clicked.</summary>
+        internal static Row CreateTargetRow(
+            ObjectiveInfoList_Item prefab, Transform parent, float name, float pos, float dist)
         {
             var row = CreateRow(prefab, parent);
-            // Text is rendered at half size: these add up to the 640 units of the game's three columns.
-            SetColumn(row.Name, 170f);
-            SetColumn(row.Pos, 310f);
-            SetColumn(row.Dist, 160f);
+            SetColumn(row.Name, name);
+            SetColumn(row.Pos, pos);
+            SetColumn(row.Dist, dist);
             row.Button.onClick.AddListener(() =>
             {
                 var map = SceneSingleton<DynamicMap>.i;
@@ -190,7 +217,7 @@ namespace NOStrategicOverlay
         }
 
         /// <summary>A row with a single text, used for the header and for "+N more".</summary>
-        private static Row CreateTitle(ObjectiveInfoList_Item prefab, Transform parent)
+        internal static Row CreateTitle(ObjectiveInfoList_Item prefab, Transform parent)
         {
             var row = CreateRow(prefab, parent);
             SetColumn(row.Name, 640f);

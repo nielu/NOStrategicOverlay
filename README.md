@@ -1,7 +1,7 @@
 # NOStrategicOverlay
 
 A BepInEx 5 mod for Nuclear Option that draws the strategic state of each site on the full-screen map.
-It only reads game state.
+It only reads game state (except the order experiment, off by default).
 
 **Version 0.1.0. Not verified in game yet.** The text and layout rules have unit tests and the plugin
 compiles against the game, but nothing has been run inside it.
@@ -76,6 +76,27 @@ With `ObjectiveTab = true` the OBJ tab of the map screen gains:
   At most 10 rows, then `+N more`. It is hidden when there is nothing to do, and works with the
   labels switched off.
 
+## Command (advisor)
+
+Only the host has it; on a multiplayer client it is simply absent, and nothing is sent to clients.
+A commander for each side reads the mission, what its side has spotted and its own units, and makes a
+plan about every `TickSeconds`. **It gives no orders and changes nothing in the game.**
+
+- **OBJ tab:** a **Command** section above Logistics with the stance (`ATTACK`, `HOLD`, `REBUILD`) and
+  up to 5 operations: kind, target, phase and vehicles assigned/needed. The main attack is always among
+  them. Click a row to mark the target; click the header to collapse it.
+- **Map:** a teal chip on the target's tag, and a tag of its own for an assembly point or a target away
+  from any site. Rearm and repair have no extra chip.
+- **Which side:** your own. With `RevealAllWhenHost = true` both, the other one prefixed with its name.
+- **Log:** `[advisor]` lines with each side's plan, every candidate and its score parts, written when
+  the plan changes. The log always holds **both** sides' plans. F11 writes the current plan of the
+  shown sides.
+
+It does not command vehicles that hold position, have mission waypoints to come, are still under a
+player's or the mission's order (many types stay put where they were sent), are held by the order
+experiment, or rearm, repair or collect wrecks by themselves. Each new mission, and a change of the host's
+side, starts it from nothing.
+
 ## Keys
 
 | Key | Action |
@@ -96,6 +117,8 @@ With `ObjectiveTab = true` the OBJ tab of the map screen gains:
 | `RevealAllWhenHost` | `false` | Show enemy details; has an effect only when you are the host |
 | `ObjectiveTab` | `true` | Airbase names and the Logistics section in the OBJ tab |
 | `MinMapZoom` | `0.5` | How far the full map zooms out, 0.2 to 1 (the game's own limit is 1) |
+| `Enabled` (section `Advisor`) | `true` | The Command section, its chips and its log lines; host only |
+| `TickSeconds` (section `Advisor`) | `45` | Seconds between plans, 10 to 600 |
 | `HideGameBasePopup` | `true` | Hides the game's hover popup over bases while the labels are on. It is the only place that lists hangars by type: press F10 until the labels are off to see it |
 | `RegionalZoom` | `10` | Zoom from which tags carry words and numbers, in map units per kilometre |
 | `NearZoom` | `40` | Zoom from which cards open, in the same unit |
@@ -118,6 +141,11 @@ game's limit and a warning is logged.
   drop out.
 - An enemy carrier is shown where your side last saw it, and not at all if it never did.
 - With `RevealAllWhenHost = true` on the host, enemy details are shown too.
+
+## Order experiment
+
+A temporary test harness, off by default (`[Experiment] Enabled`), that orders selected units with F8.
+It is the one part of the mod that changes the game.
 
 ## Build and deploy
 
@@ -191,3 +219,18 @@ Not verified in game yet. Check at your own resolution and, if you can, at 1920x
 - [ ] Hovering a base shows no game popup while the labels are on, and shows it again with the labels off.
 - [ ] The map zooms out past the game's limit, the log says `Map zoom-out limit set`, and panning
       and clicking still work when zoomed out.
+
+Advisor, as host:
+
+- [ ] Within about 10 s of the mission start the log has `[advisor] commander for ...` for both sides,
+      `[advisor] time ...` lines for each step and a plan for each side.
+- [ ] No `[advisor] ... failed` lines.
+- [ ] The Command section sits above Logistics, stays there, scrolls with the tab and collapses.
+- [ ] Target names and grid references are right; clicking a row marks the target.
+- [ ] Chips are on the targets' tags; an assembly point has its own tag.
+- [ ] Only your side is shown; with `RevealAllWhenHost` both are.
+- [ ] No hitch every 45 s; `[advisor] time` lines appear again only for steps over 30 ms.
+- [ ] After a second mission, or after changing side, no old targets are left.
+- [ ] Vehicles behave as without the mod.
+- [ ] On a multiplayer client: no Command section, no teal chips, no errors, and no `[advisor]` lines
+      but one `[advisor] no plan` line for each F11.
