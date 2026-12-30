@@ -15,14 +15,17 @@ namespace NOStrategicOverlay
         private readonly RefreshSchedule schedule = new RefreshSchedule();
         private readonly LabelRenderer overlay = new LabelRenderer();
         private readonly LogisticsSection logistics = new LogisticsSection();
-        private readonly AdvisorHost advisor = new AdvisorHost();
+        private readonly RewardPopup popup = new RewardPopup();
+        private AdvisorHost advisor;
         private CommandSection command;
-        private readonly BoardLink link = new BoardLink();
+        private BoardLink link;
         /// <summary>Static so that the popup patch can read it.</summary>
         internal static LabelMode Mode { get; private set; }
 
         private void Awake()
         {
+            advisor = new AdvisorHost(popup);
+            link = new BoardLink(popup);
             command = new CommandSection(advisor, link);
             DontDestroyOnLoad(gameObject);
         }
@@ -59,6 +62,8 @@ namespace NOStrategicOverlay
             // Catches its own failures.
             advisor.Update();
             link.Update();
+            // Catches its own failures.
+            popup.Update(Time.unscaledTime);
             // Apart from the labels, so that a failure in one does not stop the other.
             try
             {

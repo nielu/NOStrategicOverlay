@@ -5,7 +5,6 @@ using System.Globalization;
 using System.Linq;
 using BepInEx.Logging;
 using NOStrategicOverlay.Core;
-using NuclearOption.Chat;
 using NuclearOption.ModdingApi;
 using NuclearOption.Networking;
 using NuclearOption.SavedMission;
@@ -15,8 +14,8 @@ namespace NOStrategicOverlay
 {
     /// <summary>
     /// Runs both sides' commanders on the host, one step a frame, and holds their plans and task boards.
-    /// What it does to the game: orders idle vehicles (GroundOrderRunner), pays for finished tasks and says so
-    /// in chat.
+    /// What it does to the game: orders idle vehicles (GroundOrderRunner), pays for finished tasks and tells
+    /// those paid.
     /// </summary>
     internal class AdvisorHost
     {
@@ -75,8 +74,9 @@ namespace NOStrategicOverlay
         private readonly JudgeOptions judging = new JudgeOptions();
         private readonly UnitIndex units = new UnitIndex();
         private readonly PlayerWatch watch = new PlayerWatch();
-        /// <summary>Who has sent the command, so has the mod. The host is not among them.</summary>
-        private readonly HashSet<string> modded = new HashSet<string>();
+        /// <summary>For the clients to fetch. The host's own go straight to the popup.</summary>
+        private readonly PayQueue payments = new PayQueue();
+        private readonly RewardPopup popup;
         private float nextWatch;
         private float nextCheck;
         private float nextOrder;
@@ -85,8 +85,9 @@ namespace NOStrategicOverlay
         /// <summary>Goes up whenever there is something new to show, or nothing any more.</summary>
         public int Version { get; private set; }
 
-        public AdvisorHost()
+        public AdvisorHost(RewardPopup popup)
         {
+            this.popup = popup;
             BoardServer.Host = this;
             TaskHooks.Host = this;
             foreach (var entry in Plugin.TaskSizes)
@@ -254,14 +255,13 @@ namespace NOStrategicOverlay
         public BoardReply Answer(PlayerHandle sender, string args)
         {
             var key = Key(sender.SteamId, sender.PlayerIndex);
-            modded.Add(key);
             var name = sender.FactionName;
             Side side = null;
             if (name != null)
                 sides.TryGetValue(name, out side);
             var board = side == null ? null : side.Board;
             var revision = board == null ? 0 : board.Revision;
-            var reply = BoardCommands.Execute(board, key, args, Time.timeSinceLevelLoad);
+            var reply = BoardCommands.Execute(board, key, args, Time.timeSinceLevelLoad, payments);
             // A claim shows in the host's own list at once.
             if (board != null && board.Revision != revision)
                 Version++;
@@ -317,7 +317,10 @@ namespace NOStrategicOverlay
                 if (!sides.TryGetValue(change.Side, out side))
                     continue;
                 if (change.Left)
+                {
                     side.Board.Leave(change.Key);
+                    payments.Drop(change.Key);
+                }
                 else
                     side.Board.Release(change.Key);
                 Version++;
@@ -337,23 +340,20 @@ namespace NOStrategicOverlay
             // The board closes a task once, so each is paid once.
             foreach (var result in results)
             {
-                var paid = new HashSet<string>();
                 var line = new List<string>();
                 if (side.Hq != null)
                 {
                     foreach (var payout in result.Payouts)
-                        line.Add(payout.Player + " " + Pay(side, payout, paid));
+                        line.Add(payout.Player + " " + Pay(side, result.Task, payout));
                 }
                 Plugin.Log.LogInfo(TaskTag + side.Name + " " + BoardDisplay.Label(result.Task.Type) + " "
                     + result.Task.Name + " #" + result.Task.Id + " " + result.Task.State
                     + (line.Count == 0 ? ", nobody paid" : ": " + string.Join(", ", line.ToArray())));
-                if (paid.Count > 0)
-                    Announce(side, result, paid);
             }
         }
 
         /// <summary>Pays one share to a player still on the side, and says what was done.</summary>
-        private string Pay(Side side, Payout payout, HashSet<string> paid)
+        private string Pay(Side side, BoardTask task, Payout payout)
         {
             try
             {
@@ -364,32 +364,27 @@ namespace NOStrategicOverlay
                 var pay = TaskPay.For(payout.Amount, Plugin.TaskRewardMultiplier.Value, side.Hq.killReward);
                 if (pay.Score <= 0f)
                     return "nothing";
+                var score = player.PlayerScore;
+                var money = player.Allocation;
                 // Type None: the game's own money and rank handling, without its kill-feed message.
                 side.Hq.RewardPlayer(player, null, pay.Allocation, pay.Score, FactionHQ.RewardType.None);
-                paid.Add(payout.Player);
-                return "score " + pay.Score.ToString("0.0", CultureInfo.InvariantCulture) + " money "
-                    + pay.Allocation.ToString("0.0", CultureInfo.InvariantCulture);
+                var notice = new PayNotice
+                {
+                    Type = task.Type, Name = task.Name, TargetId = task.TargetId, Position = task.Position,
+                    // As received: the game takes its player tax out of the money.
+                    Score = player.PlayerScore - score, Money = player.Allocation - money
+                };
+                if (payout.Player == LocalKey())
+                    popup.Add(notice);
+                else
+                    payments.Add(payout.Player, notice);
+                return "score " + notice.Score.ToString("0.0", CultureInfo.InvariantCulture) + " money "
+                    + notice.Money.ToString("0.0", CultureInfo.InvariantCulture);
             }
             catch (Exception e)
             {
                 LogOnce("pay", e);
                 return "failed";
-            }
-        }
-
-        /// <summary>A chat line to those paid who have the mod; nobody else hears anything.</summary>
-        private void Announce(Side side, TaskResult result, HashSet<string> paid)
-        {
-            var chat = NetworkSceneSingleton<ChatManager>.i;
-            if (chat == null || side.Hq == null)
-                return;
-            var me = LocalKey();
-            var text = "NSO " + BoardDisplay.Label(result.Task.Type) + " " + result.Task.Name + " done";
-            foreach (var player in side.Hq.GetPlayers(false))
-            {
-                var key = Key(player.SteamID, player.PlayerIndex);
-                if ((key == me || modded.Contains(key)) && paid.Contains(key))
-                    chat.RpcTargetServerMessage(player.Owner, text, false);
             }
         }
 
@@ -465,7 +460,8 @@ namespace NOStrategicOverlay
             ticking.Clear();
             units.Clear();
             watch.Reset();
-            modded.Clear();
+            payments.Clear();
+            popup.Clear();
             nextWatch = 0f;
             unitNames.Clear();
             siteKinds.Clear();

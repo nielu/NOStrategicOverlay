@@ -155,7 +155,7 @@ namespace NOStrategicOverlay.Core.Tests
             var bad = new[]
             {
                 null, "", "nonsense", "claim", "claim x", "claim 999", "unclaim " + id, "claim 1 2",
-                "claim 99999999999999999999", "state x", "state 0 -1", "state 0 0 0",
+                "claim 99999999999999999999", "state x", "state 0 -1", "state 0 0 0 0", "state 0 0 x",
                 new string('a', 5000)
             };
             foreach (var args in bad)
@@ -173,7 +173,7 @@ namespace NOStrategicOverlay.Core.Tests
         public void Another_wire_version_is_told_apart_from_garbage()
         {
             var client = new BoardClient();
-            Assert.Equal(PollResult.VersionMismatch, client.Receive("nso2|5|="));
+            Assert.Equal(PollResult.VersionMismatch, client.Receive("nso3|5|="));
             Assert.Equal(PollResult.Invalid, client.Receive("nso|5|="));
             Assert.Equal(PollResult.Invalid, client.Receive("Unknown command"));
         }
@@ -191,8 +191,8 @@ namespace NOStrategicOverlay.Core.Tests
 
             var garbage = new[]
             {
-                "nso1|", "nso1|x|=", "nso1|1|0|0|1|0", "nso1|1|5|1|1|0", "nso1|1|0|1000000|1|0", "nso1|1|0|1|9|0",
-                "nso1|1|0|1|1|5", reply.Replace("|1|", "|x|"), reply.Replace("-12346", "NaN"),
+                "nso2|", "nso2|x|=", "nso2|1|0|0|1|0", "nso2|1|5|1|1|0", "nso2|1|0|1000000|1|0", "nso2|1|0|1|9|0",
+                "nso2|1|0|1|1|5", reply.Replace("|1|", "|x|"), reply.Replace("-12346", "NaN"),
                 reply.Replace("-12346", "1e99"), reply + "\n" + reply, new string('|', 100000),
                 "nso99999999999999999999|"
             };
@@ -200,7 +200,7 @@ namespace NOStrategicOverlay.Core.Tests
                 Assert.NotEqual(PollResult.Updated, new BoardClient().Receive(text));
 
             var random = new Random(1);
-            const string Alphabet = "nso1|=!.\n%-0123456789eENaNIn ";
+            const string Alphabet = "nso2|=!.\n%-0123456789eENaNIn ";
             for (var i = 0; i < 3000; i++)
             {
                 var text = new StringBuilder(reply);

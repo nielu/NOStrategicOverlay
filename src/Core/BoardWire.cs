@@ -6,14 +6,15 @@ using System.Text;
 namespace NOStrategicOverlay.Core
 {
     /// <summary>
-    /// The board as text, one page to a reply. A page is "nso1|revision|page|pages|stance|tasks" and then a
-    /// line for each task, ending in '|'. The other replies are "nso1|revision|=" (unchanged),
-    /// "nso1|revision|new" (the pages asked for are gone), "nso1|revision|ok" and "nso1|!|code". The number
-    /// after "nso" is the version.
+    /// The board as text, one page to a reply. A page is "nso2|revision|page|pages|stance|tasks" and then a
+    /// line for each task, ending in '|'. The other replies are "nso2|revision|=" (unchanged),
+    /// "nso2|revision|new" (the pages asked for are gone), "nso2|revision|ok", "nso2|!|code" and
+    /// "nso2|revision|paid" with a line for each of the sender's payments, which comes before the board.
+    /// The number after "nso" is the version.
     /// </summary>
     internal static class BoardWire
     {
-        public const int Version = 1;
+        public const int Version = 2;
         public const string Prefix = "nso";
         /// <summary>A reply is under this many UTF-8 bytes.</summary>
         private const int PageBytes = 1200;
@@ -22,6 +23,7 @@ namespace NOStrategicOverlay.Core
         private const int NameBytes = 96;
         private const int IdBytes = 128;
         private const int Fields = 15;
+        private const int PaidFields = 8;
         /// <summary>No honest reply or board comes near these.</summary>
         private const int LongestReply = 4000;
         private const int MostPages = 64;
@@ -34,6 +36,57 @@ namespace NOStrategicOverlay.Core
         private static string Head(int revision)
         {
             return Prefix + Version + "|" + Text(revision) + "|";
+        }
+
+        /// <summary>As many of the payments as one reply holds; the rest follow once these are received.</summary>
+        public static string Paid(int revision, List<PayNotice> notices)
+        {
+            var reply = new StringBuilder(Head(revision)).Append("paid");
+            var bytes = HeaderBytes;
+            foreach (var notice in notices)
+            {
+                var line = string.Join("|", new[]
+                {
+                    Text(notice.Id), Text((int)notice.Type), Amount(notice.Score), Amount(notice.Money),
+                    Metres(notice.Position.X), Metres(notice.Position.Z), Escape(Cut(notice.Name, NameBytes)),
+                    Escape(Cut(notice.TargetId, IdBytes))
+                }) + "|";
+                bytes += Encoding.UTF8.GetByteCount(line) + 1;
+                // The first always fits.
+                if (bytes >= PageBytes)
+                    break;
+                reply.Append('\n').Append(line);
+            }
+            return reply.ToString();
+        }
+
+        /// <summary>The lines of a "paid" reply; null unless all of them can be read.</summary>
+        public static List<PayNotice> ReadPaid(string reply)
+        {
+            if (reply.Length > LongestReply)
+                return null;
+            var lines = reply.Split('\n');
+            var notices = new List<PayNotice>();
+            for (var i = 1; i < lines.Length; i++)
+            {
+                var f = lines[i].Split('|');
+                var notice = new PayNotice();
+                float x, z;
+                if (f.Length != PaidFields + 1 || f[PaidFields].Length > 0 || !Number(f[0], out notice.Id)
+                    || !Named(f[1], out notice.Type) || !Finite(f[2], out notice.Score)
+                    || !Finite(f[3], out notice.Money) || !Finite(f[4], out x) || !Finite(f[5], out z))
+                    return null;
+                notice.Position = new MapPoint(x, z);
+                notice.Name = Unescape(f[6]);
+                notice.TargetId = Unescape(f[7]);
+                notices.Add(notice);
+            }
+            return notices.Count == 0 ? null : notices;
+        }
+
+        private static string Amount(float value)
+        {
+            return value.ToString("0.###", CultureInfo.InvariantCulture);
         }
 
         public static List<string> Pages(BoardView view)
@@ -202,7 +255,9 @@ namespace NOStrategicOverlay.Core
         public string Message;
     }
 
-    /// <summary>The host's end: "state [revision] [page]", "claim id" and "unclaim id".</summary>
+    /// <summary>
+    /// The host's end: "state [revision] [page] [last payment received]", "claim id" and "unclaim id".
+    /// </summary>
     public static class BoardCommands
     {
         /// <summary>The longest the game lets through.</summary>
@@ -210,7 +265,9 @@ namespace NOStrategicOverlay.Core
 
         /// <param name="board">The sender's own side's, or null if there is none.</param>
         /// <param name="player">Who the game says sent it.</param>
-        public static BoardReply Execute(TaskBoard board, string player, string args, float now)
+        /// <param name="pay">The payments the host has to tell of, or null.</param>
+        public static BoardReply Execute(
+            TaskBoard board, string player, string args, float now, PayQueue pay = null)
         {
             if (board == null || string.IsNullOrEmpty(player))
                 return Error("off");
@@ -222,7 +279,7 @@ namespace NOStrategicOverlay.Core
             switch (words[0])
             {
                 case "state":
-                    return State(board, player, words);
+                    return State(board, player, words, pay);
                 case "claim":
                 case "unclaim":
                     int id;
@@ -235,12 +292,14 @@ namespace NOStrategicOverlay.Core
             }
         }
 
-        private static BoardReply State(TaskBoard board, string player, string[] words)
+        private static BoardReply State(TaskBoard board, string player, string[] words, PayQueue pay)
         {
             var known = 0;
             var page = 0;
-            if (words.Length > 3 || (words.Length > 1 && !BoardWire.Number(words[1], out known))
-                || (words.Length > 2 && !BoardWire.Number(words[2], out page)))
+            var seen = 0;
+            if (words.Length > 4 || (words.Length > 1 && !BoardWire.Number(words[1], out known))
+                || (words.Length > 2 && !BoardWire.Number(words[2], out page))
+                || (words.Length > 3 && !BoardWire.Number(words[3], out seen)))
                 return Error("args");
             List<string> pages;
             // The later pages of what page 0 was cut from, however the board has moved on.
@@ -248,6 +307,12 @@ namespace NOStrategicOverlay.Core
             {
                 return Ok(board.Snapshots.TryGetValue(player, out pages) && page < pages.Count
                     ? pages[page] : BoardWire.Changed(board.Revision));
+            }
+            if (pay != null)
+            {
+                var due = pay.After(player, seen);
+                if (due.Count > 0)
+                    return Ok(BoardWire.Paid(board.Revision, due));
             }
             // No board has revision 0: a client with none says so.
             if (known == board.Revision)
@@ -282,7 +347,9 @@ namespace NOStrategicOverlay.Core
         /// <summary>The host said no.</summary>
         Error,
         /// <summary>The host has another version of the mod.</summary>
-        VersionMismatch
+        VersionMismatch,
+        /// <summary>Payments, to be taken; poll again now.</summary>
+        Paid
     }
 
     /// <summary>The client's end: the last whole board, and what to ask for next.</summary>
@@ -290,6 +357,8 @@ namespace NOStrategicOverlay.Core
     {
         private BoardView pending;
         private int nextPage;
+        private int seen;
+        private readonly List<PayNotice> paid = new List<PayNotice>();
 
         /// <summary>The last whole board, or null.</summary>
         public BoardView View { get; private set; }
@@ -300,7 +369,8 @@ namespace NOStrategicOverlay.Core
             get
             {
                 return "state " + (View == null ? 0 : View.Revision).ToString(CultureInfo.InvariantCulture)
-                    + " " + nextPage.ToString(CultureInfo.InvariantCulture);
+                    + " " + nextPage.ToString(CultureInfo.InvariantCulture)
+                    + (seen == 0 ? "" : " " + seen.ToString(CultureInfo.InvariantCulture));
             }
         }
 
@@ -309,6 +379,21 @@ namespace NOStrategicOverlay.Core
         {
             View = null;
             Abandon();
+        }
+
+        /// <summary>The payments received since the last call, each only once.</summary>
+        public List<PayNotice> TakePaid()
+        {
+            var taken = new List<PayNotice>(paid);
+            paid.Clear();
+            return taken;
+        }
+
+        /// <summary>For another game or side, whose payments are numbered apart. A Reset keeps them.</summary>
+        public void ForgetPaid()
+        {
+            seen = 0;
+            paid.Clear();
         }
 
         /// <summary>Takes any reply to NextArgs. Never throws.</summary>
@@ -339,6 +424,21 @@ namespace NOStrategicOverlay.Core
             {
                 return View != null && BoardWire.Number(parts[1], out revision) && revision == View.Revision
                     ? PollResult.Unchanged : PollResult.Invalid;
+            }
+
+            if (parts.Length == 3 && parts[2].StartsWith("paid\n", StringComparison.Ordinal))
+            {
+                var notices = BoardWire.ReadPaid(reply);
+                if (notices == null)
+                    return PollResult.Invalid;
+                foreach (var notice in notices)
+                {
+                    if (notice.Id <= seen)
+                        continue;
+                    seen = notice.Id;
+                    paid.Add(notice);
+                }
+                return PollResult.Paid;
             }
 
             BoardWire.Page page;

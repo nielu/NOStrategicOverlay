@@ -20,6 +20,7 @@ namespace NOStrategicOverlay
         private UniTask<ChatCommandResult>.Awaiter awaiter;
         private bool waiting;
         private bool warned;
+        private bool inSession;
         // What the session stands for.
         private object session;
         private ChatCommandManager manager;
@@ -28,6 +29,13 @@ namespace NOStrategicOverlay
 
         /// <summary>The last board from the host, or null.</summary>
         public BoardView View { get { return sync.View; } }
+
+        private readonly RewardPopup popup;
+
+        public BoardLink(RewardPopup popup)
+        {
+            this.popup = popup;
+        }
 
         public void Toggle(TaskView task)
         {
@@ -40,13 +48,20 @@ namespace NOStrategicOverlay
             try
             {
                 var now = Time.unscaledTime;
-                var args = sync.Next(Session(), now);
+                var current = Session();
+                // Once, not while there is none: on the host the popup's lines are the host's own.
+                if (current == null && inSession)
+                    popup.Clear();
+                inSession = current != null;
+                var args = sync.Next(current, now);
                 if (args != null)
                     Send(args, now);
                 else if (!sync.Pending)
                     waiting = false;
                 if (waiting && awaiter.IsCompleted)
                     Take(now);
+                foreach (var notice in sync.TakePaid())
+                    popup.Add(notice);
                 if (sync.Mismatched && !warned)
                 {
                     warned = true;
@@ -80,6 +95,8 @@ namespace NOStrategicOverlay
             if (session == null || !ReferenceEquals(current, manager) || start != startTime || local != side)
             {
                 session = new object();
+                // What waits to be shown is from the game or side before.
+                popup.Clear();
                 manager = current;
                 startTime = start;
                 side = local;

@@ -17,6 +17,8 @@ namespace NOStrategicOverlay.Core
         /// <summary>Task id to the command that waits to be sent.</summary>
         private readonly Dictionary<int, string> claims = new Dictionary<int, string>();
         private object session;
+        /// <summary>The session the payments received belong to.</summary>
+        private object paidSession;
         private float next;
         private float sentAt;
         /// <summary>The arguments awaiting a reply, or null.</summary>
@@ -61,6 +63,12 @@ namespace NOStrategicOverlay.Core
             return now < next ? null : Send(client.NextArgs, now);
         }
 
+        /// <summary>The payments received since the last call.</summary>
+        public List<PayNotice> TakePaid()
+        {
+            return client.TakePaid();
+        }
+
         /// <summary>Claims the task, or gives it up if it is ours.</summary>
         public void Toggle(int id, bool mine)
         {
@@ -102,6 +110,12 @@ namespace NOStrategicOverlay.Core
             {
                 case PollResult.More:
                     morePages = true;
+                    next = now;
+                    break;
+                case PollResult.Paid:
+                    // Says they arrived, and reads the board.
+                    morePages = false;
+                    failures = 0;
                     next = now;
                     break;
                 case PollResult.Updated:
@@ -169,6 +183,11 @@ namespace NOStrategicOverlay.Core
             failures = 0;
             claims.Clear();
             client.Reset();
+            if (current != null && !Equals(current, paidSession))
+            {
+                paidSession = current;
+                client.ForgetPaid();
+            }
         }
     }
 }

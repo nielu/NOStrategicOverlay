@@ -132,7 +132,7 @@ namespace NOStrategicOverlay
                     var distance = aircraft == null ? null
                         : UnitConverter.DistanceReading(FastMath.Distance(aircraft.GlobalPosition(), target));
                     row.Row.Name.text = BoardDisplay.Label(task.Type);
-                    row.Row.Pos.text = Where(task, target);
+                    row.Row.Pos.text = Where(task.Name, task.TargetId, task.Position);
                     row.Row.Dist.text = BoardDisplay.Detail(task, distance);
                     row.Row.Target = target;
                     // Kept in the layout when there is nothing to claim, so that the columns stay aligned.
@@ -144,12 +144,12 @@ namespace NOStrategicOverlay
         }
 
         /// <summary>A base by its name alone, anything else with its place on this player's grid.</summary>
-        private static string Where(TaskView task, GlobalPosition target)
+        internal static string Where(string name, string targetId, MapPoint position)
         {
             var map = SceneSingleton<DynamicMap>.i;
-            if (FactionRegistry.airbaseLookup.ContainsKey(task.TargetId) || map == null || map.gridLabels == null)
-                return task.Name;
-            return task.Name + " " + map.gridLabels.GetGridPosition(target);
+            if (FactionRegistry.airbaseLookup.ContainsKey(targetId) || map == null || map.gridLabels == null)
+                return name;
+            return name + " " + map.gridLabels.GetGridPosition(new GlobalPosition(position.X, 0f, position.Z));
         }
 
         private void Toggle(TaskRow row)
