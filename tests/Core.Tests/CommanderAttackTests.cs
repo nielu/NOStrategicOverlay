@@ -41,6 +41,27 @@ namespace NOStrategicOverlay.Core.Tests
             Assert.True(main.Score.Total > 0f);
         }
 
+        /// <summary>
+        /// Where they were told to wait may not be where the plan's assembly point is, as when that is in water.
+        /// </summary>
+        [Fact]
+        public void VehiclesWaitingWhereTheyWereSent_CountAsGathered()
+        {
+            var world = World();
+            world.Capture("near", 0.5f);
+            world.Look("near");
+            var first = world.Tick().MainAttack;
+            Assert.Equal(Phase.Gather, first.Phase);
+
+            foreach (var unit in first.Units)
+                world.Waiting[unit] = "Capture:elsewhere";
+            Assert.Equal(Phase.Gather, world.Tick(45f).MainAttack.Phase);
+
+            foreach (var unit in first.Units)
+                world.Waiting[unit] = first.Key;
+            Assert.Equal(Phase.Strike, world.Tick(90f).MainAttack.Phase);
+        }
+
         [Fact]
         public void UnscoutedBase_IsReconnoitred_NotAttacked()
         {

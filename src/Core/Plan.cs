@@ -150,6 +150,10 @@ namespace NOStrategicOverlay.Core
         public IDistanceProvider Distances;
         public IntelOptions Intel = new IntelOptions();
         public List<SupportNeed> Needs = new List<SupportNeed>();
+        /// <summary>
+        /// Unit id to the key of the attack at whose gathering place it has arrived, wherever it was put.
+        /// </summary>
+        public Dictionary<string, string> Waiting = new Dictionary<string, string>();
     }
 
     /// <summary>Starting values to tune. Times in seconds, distances in metres.</summary>

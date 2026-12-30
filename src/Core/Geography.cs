@@ -27,6 +27,8 @@ namespace NOStrategicOverlay.Core
         public float ThreatMargin = 500f;
         /// <summary>Longer ground ranges do not push the assembly point further back.</summary>
         public float MaxThreatRange = 8000f;
+        /// <summary>Whether vehicles can wait there, as the host knows the ground; null if anywhere will do.</summary>
+        public Func<MapPoint, bool> CanGather;
     }
 
     /// <summary>The reach of one known enemy air defence.</summary>
@@ -222,7 +224,7 @@ namespace NOStrategicOverlay.Core
 
         /// <summary>
         /// The first place on the straight line from the target back towards where the group comes from that
-        /// no known enemy reaches, or null if there is none.
+        /// no known enemy reaches and that can be waited on, or null if there is none.
         /// </summary>
         public MapPoint? AssemblyPoint(MapPoint target, MapPoint from)
         {
@@ -233,7 +235,7 @@ namespace NOStrategicOverlay.Core
                 var share = length > 0f ? distance / length : 0f;
                 var point = new MapPoint(
                     target.X + (from.X - target.X) * share, target.Z + (from.Z - target.Z) * share);
-                if (!InEnemyRange(point))
+                if (!InEnemyRange(point) && (options.CanGather == null || options.CanGather(point)))
                     return point;
                 if (distance >= length)
                     return null;

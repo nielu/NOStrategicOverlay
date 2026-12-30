@@ -250,6 +250,7 @@ namespace NOStrategicOverlay
                 Info("moved " + Describe(vehicle) + ": the point is in water, " + Place(cursor) + " -> "
                     + Place(point) + " by " + Number(moved));
 
+            GroundOrderRunner.Surrender(vehicle);
             var previous = Forget(vehicle);
             var current = (bool)navigateField.GetValue(vehicle);
             var record = OrderRecord.Next(previous != null ? previous.Record : null, method, current);

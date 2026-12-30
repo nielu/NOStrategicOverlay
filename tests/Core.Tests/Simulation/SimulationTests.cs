@@ -141,6 +141,58 @@ namespace NOStrategicOverlay.Core.Tests
             Assert.InRange(lopsided.Count(r => r.War.Winner == "Red"), 5, 6);
         }
 
+        /// <summary>
+        /// In the game only vehicles the commander has moved go home; the others drive at the enemy. Wars must
+        /// still end that way.
+        /// </summary>
+        [Fact]
+        public void Conquest_IsStillDecided_WhenOnlyMovedVehiclesGoHome()
+        {
+            var results = new War[10];
+            Parallel.For(0, 10, i =>
+            {
+                results[i] = Maps.Build(Shape.Lopsided, Conquest, i + 1);
+                results[i].GameOrders = true;
+                results[i].Run(1500);
+            });
+            var symmetric = new War[10];
+            Parallel.For(0, 10, i =>
+            {
+                symmetric[i] = Maps.Build(Shape.Symmetric, Conquest, i + 1);
+                symmetric[i].GameOrders = true;
+                symmetric[i].Run(1500);
+            });
+
+            var ended = symmetric.Count(w => w.Winner != null);
+            var red = results.Count(w => w.Winner == "Red");
+            Assert.True(ended >= 8 && red >= 8, "symmetric ended " + ended + ", lopsided won by Red " + red);
+        }
+
+        /// <summary>Water in front of the target, with a way round it: the attack must not wait in it.</summary>
+        [Fact]
+        public void An_attack_across_a_bay_still_goes_in()
+        {
+            for (var seed = 1; seed <= 3; seed++)
+            {
+                var war = new War(seed) { Victory = Victory.Capital, GameOrders = true };
+                war.Airbase("B0", "Blue", 0f, 0f);
+                war.Airbase("R0", "Red", 25000f, 0f);
+                war.Of("Blue").Capital = "B0";
+                war.Of("Red").Capital = "R0";
+                war.Of("Blue").Cap = 20;
+                war.Of("Red").Cap = 0;
+                war.Of("Blue").Trickle = 1000;
+                war.Of("Red").Trickle = 1000;
+                war.Vehicles("Blue", 20, 0f, 0f);
+                war.Vehicles("Red", 4, 25000f, 0f, holding: true);
+                war.Water = p => p.X > 9000f && p.X < 23500f;
+
+                war.Run(400);
+
+                Assert.Equal("Blue", war.Winner);
+            }
+        }
+
         [Fact]
         public void SameSeed_SameWar()
         {

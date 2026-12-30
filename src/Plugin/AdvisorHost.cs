@@ -15,7 +15,8 @@ namespace NOStrategicOverlay
 {
     /// <summary>
     /// Runs both sides' commanders on the host, one step a frame, and holds their plans and task boards.
-    /// Nothing here gives an order; all it does to the game is pay for finished tasks and say so in chat.
+    /// What it does to the game: orders idle vehicles (GroundOrderRunner), pays for finished tasks and says so
+    /// in chat.
     /// </summary>
     internal class AdvisorHost
     {
@@ -25,6 +26,13 @@ namespace NOStrategicOverlay
         private const double SlowRoadStep = 30;
         /// <summary>How often players are looked at, for leaving and being shot down.</summary>
         private const float WatchSeconds = 1f;
+        private const float CheckSeconds = 1f;
+        /// <summary>Between orders, and after one that was slow: each can cost a road search.</summary>
+        private const float OrderSeconds = 0.1f;
+        private const float SlowOrderSeconds = 0.5f;
+        private const double SlowOrder = 10;
+        /// <summary>After orders failed altogether.</summary>
+        private const float RetryOrderSeconds = 60f;
 
         /// <summary>One side's memory of one mission.</summary>
         internal class Side
@@ -32,7 +40,8 @@ namespace NOStrategicOverlay
             public string Name;
             public FactionHQ Hq;
             public readonly SideMemory Memory = new SideMemory();
-            public readonly Geography Geography = new Geography(new GeographyOptions());
+            public readonly Geography Geography =
+                new Geography(new GeographyOptions { CanGather = Ground.CanWait });
             public Commander Commander;
             public List<Goal> Goals;
             /// <summary>Of this tick; null if it could not be read.</summary>
@@ -45,6 +54,7 @@ namespace NOStrategicOverlay
             public string Signature;
             public TaskBoard Board;
             public TaskJudge Judge;
+            public GroundOrderRunner Orders;
         }
 
         private readonly AdvisorSchedule schedule = new AdvisorSchedule();
@@ -68,6 +78,9 @@ namespace NOStrategicOverlay
         /// <summary>Who has sent the command, so has the mod. The host is not among them.</summary>
         private readonly HashSet<string> modded = new HashSet<string>();
         private float nextWatch;
+        private float nextCheck;
+        private float nextOrder;
+        private int nextSide;
 
         /// <summary>Goes up whenever there is something new to show, or nothing any more.</summary>
         public int Version { get; private set; }
@@ -116,6 +129,7 @@ namespace NOStrategicOverlay
                 if (work.Step != AdvisorStep.None)
                     Do(work, now);
                 StepRoads();
+                StepOrders(now);
                 if (now >= nextWatch)
                 {
                     nextWatch = now + WatchSeconds;
@@ -125,6 +139,70 @@ namespace NOStrategicOverlay
             catch (Exception e)
             {
                 LogOnce("update", e);
+                ReleaseOrders("an error");
+            }
+        }
+
+        /// <summary>The mod is going away: every vehicle gets back what it had.</summary>
+        public void Shutdown()
+        {
+            ReleaseOrders("shutting down");
+        }
+
+        private static bool Ordering
+        {
+            get { return Plugin.GiveOrders.Value && GroundOrderRunner.Possible(); }
+        }
+
+        private void StepOrders(float now)
+        {
+            try
+            {
+                if (!Ordering)
+                {
+                    ReleaseOrders("orders are off");
+                    return;
+                }
+                if (now >= nextCheck)
+                {
+                    nextCheck = now + CheckSeconds;
+                    foreach (var side in sides.Values)
+                        side.Orders.Check();
+                }
+                if (now < nextOrder || ticking.Count == 0)
+                    return;
+                clock.Restart();
+                // The sides take turns.
+                for (var i = 0; i < ticking.Count; i++)
+                {
+                    var side = ticking[nextSide++ % ticking.Count];
+                    if (!side.Orders.Order())
+                        continue;
+                    nextOrder = now + (clock.Elapsed.TotalMilliseconds > SlowOrder ? SlowOrderSeconds : OrderSeconds);
+                    return;
+                }
+                nextOrder = now + SlowOrderSeconds;
+            }
+            catch (Exception e)
+            {
+                LogOnce("orders", e);
+                ReleaseOrders("an error");
+                nextCheck = nextOrder = now + RetryOrderSeconds;
+            }
+        }
+
+        private void ReleaseOrders(string why)
+        {
+            foreach (var side in sides.Values)
+            {
+                try
+                {
+                    side.Orders.ReleaseAll(why);
+                }
+                catch (Exception e)
+                {
+                    LogOnce("release", e);
+                }
             }
         }
 
@@ -378,6 +456,9 @@ namespace NOStrategicOverlay
 
         private void Forget()
         {
+            ReleaseOrders("mission or side changed");
+            nextCheck = 0f;
+            nextOrder = 0f;
             schedule.Reset();
             timings.Reset();
             sides.Clear();
@@ -403,7 +484,10 @@ namespace NOStrategicOverlay
                 return;
             var side = ticking[work.Side];
             if (side.Hq == null)
+            {
+                side.Orders.ReleaseAll("the side is gone");
                 return;
+            }
             switch (work.Step)
             {
                 case AdvisorStep.Goals:
@@ -427,7 +511,10 @@ namespace NOStrategicOverlay
             graph = null;
             MissionGraph read;
             if (!MissionReader.TryRead(out read))
+            {
+                ReleaseOrders("no plan");
                 return;
+            }
             siteKinds.Clear();
             foreach (var site in read.Sites)
                 siteKinds[site.Id] = site.Kind;
@@ -446,7 +533,8 @@ namespace NOStrategicOverlay
                         Commander = new Commander(new PlannerOptions(), new StanceOptions(), seed),
                         // A new board must not look like an earlier one a client still holds.
                         Board = new TaskBoard(tasks, seeds.Next(1, 1 << 30)),
-                        Judge = new TaskJudge(judging)
+                        Judge = new TaskJudge(judging),
+                        Orders = new GroundOrderRunner(name)
                     };
                     sides.Add(name, side);
                     Plugin.Log.LogInfo(Tag + "commander for " + name + ", seed " + seed);
@@ -456,6 +544,8 @@ namespace NOStrategicOverlay
             }
             ticking.Sort((a, b) => string.CompareOrdinal(a.Name, b.Name));
             graph = read;
+            foreach (var side in sides.Values.Where(s => !ticking.Contains(s)))
+                side.Orders.ReleaseAll("the side is gone");
             schedule.SetSides(ticking.Count);
         }
 
@@ -467,7 +557,7 @@ namespace NOStrategicOverlay
             if (!IntelReader.TryRead(side.Hq, out reading))
                 return;
             side.Memory.Update(now, reading, graph.Sites, intel);
-            side.Busy = AdvisorReader.Busy(side.Hq);
+            side.Busy = AdvisorReader.Busy(side.Hq, Ordering ? side.Orders : null);
             side.Needs = AdvisorReader.Needs(side.Hq, graph.Sites, intel.SiteRadius);
             AdvisorReader.Names(side.Hq, unitNames);
             side.ReadAt = now;
@@ -486,8 +576,12 @@ namespace NOStrategicOverlay
         private void Plan(Side side)
         {
             if (side.Reading == null || !side.Mapped || side.Goals == null)
+            {
+                // Orders from an old plan are not left standing.
+                side.Orders.ReleaseAll("no plan");
                 return;
-            var plan = side.Commander.Tick(new PlannerInput
+            }
+            var input = new PlannerInput
             {
                 Faction = side.Name,
                 Now = side.ReadAt,
@@ -500,8 +594,21 @@ namespace NOStrategicOverlay
                 Geography = side.Geography,
                 Distances = RoadDistances.Current,
                 Intel = intel,
-                Needs = side.Needs
-            });
+                Needs = side.Needs,
+                Waiting = Ordering ? side.Orders.Waiting() : new Dictionary<string, string>()
+            };
+            Plan plan;
+            try
+            {
+                plan = side.Commander.Tick(input);
+                if (Ordering)
+                    side.Orders.Take(side.Hq, plan, graph.Sites);
+            }
+            catch
+            {
+                side.Orders.ReleaseAll("an error");
+                throw;
+            }
             side.Plan = plan;
             UpdateTasks(side, plan);
             Version++;

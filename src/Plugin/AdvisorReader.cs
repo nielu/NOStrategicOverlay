@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using HarmonyLib;
 using NOStrategicOverlay.Core;
 
@@ -22,11 +23,45 @@ namespace NOStrategicOverlay
             AccessTools.Field(typeof(GroundVehicle), "commandedDestination");
         private static readonly HashSet<string> Logged = new HashSet<string>();
 
+        private static readonly FieldInfo NavigateField =
+            AccessTools.Field(typeof(GroundVehicle), "navigateToObjectives");
+
+        /// <summary>Whether a player's or the mission's claim on a vehicle can be told at all.</summary>
+        public static bool CanTell
+        {
+            get { return WaypointsField != null && CommandedField != null; }
+        }
+
+        /// <summary>
+        /// Whether a vehicle may be ordered. Beyond Busy: not one a player has deployed or slung, not one carried
+        /// or dropping, not one of a formation, and not one whose objective-seeking was off before the mod
+        /// touched it.
+        /// </summary>
+        public static bool Free(GroundVehicle vehicle, bool held)
+        {
+            try
+            {
+                return !IsBusy(vehicle) && !Fixed(vehicle, held);
+            }
+            catch (Exception e)
+            {
+                LogOnce("A vehicle counts as busy, it cannot be read: " + e.Message);
+                return false;
+            }
+        }
+
+        private static bool Fixed(GroundVehicle vehicle, bool held)
+        {
+            return vehicle.Networkowner != null || !vehicle.enabled || vehicle.IsSlung() || vehicle.unitGroupId != PersistentID.None
+                || (!held && NavigateField != null && !(bool)NavigateField.GetValue(vehicle));
+        }
+
         /// <summary>
         /// Own ground vehicles that are holding, have mission waypoints to come, are under a player's or the
-        /// mission's order or the experiment's, or drive themselves to rearm, repair or collect wrecks.
+        /// mission's order or the experiment's, or drive themselves to rearm, repair or collect wrecks. With
+        /// orders given, also those they cannot be given to, so that the plan does not count on them.
         /// </summary>
-        public static HashSet<string> Busy(FactionHQ hq)
+        public static HashSet<string> Busy(FactionHQ hq, GroundOrderRunner orders)
         {
             if (WaypointsField == null)
                 LogOnce("GroundVehicle.savedWaypoints not found: vehicles with mission waypoints count as free");
@@ -40,8 +75,10 @@ namespace NOStrategicOverlay
                     continue;
                 try
                 {
-                    if (IsBusy(vehicle))
-                        busy.Add(IntelReader.IdOf(vehicle));
+                    var id = IntelReader.IdOf(vehicle);
+                    if (IsBusy(vehicle)
+                        || (orders != null && (orders.Blocked(id) || Fixed(vehicle, orders.Holds(vehicle)))))
+                        busy.Add(id);
                 }
                 catch (Exception e)
                 {
@@ -64,10 +101,18 @@ namespace NOStrategicOverlay
                 ? (bool)CommandedField.GetValue(vehicle)
                 : vehicle.UnitCommand != null && vehicle.UnitCommand.GetCommandCached().FromPlayer)
                 return true;
-            return vehicle.GetComponentInChildren<RearmVehicleAI>(true) != null
+            return (bool)DrivesItself.GetValue(vehicle, Looked);
+        }
+
+        /// <summary>
+        /// Kept per vehicle: searching its parts is not for every second, and it does not change.
+        /// </summary>
+        private static readonly ConditionalWeakTable<GroundVehicle, object> DrivesItself =
+            new ConditionalWeakTable<GroundVehicle, object>();
+        private static readonly ConditionalWeakTable<GroundVehicle, object>.CreateValueCallback Looked =
+            vehicle => vehicle.GetComponentInChildren<RearmVehicleAI>(true) != null
                 || vehicle.GetComponentInChildren<Repairer>(true) != null
                 || vehicle.GetComponentInChildren<WreckCollector>(true) != null;
-        }
 
         /// <summary>Type names by id of what the side has or tracks, to put a name to a target.</summary>
         public static void Names(FactionHQ hq, Dictionary<string, string> names)

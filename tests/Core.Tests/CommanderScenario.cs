@@ -23,6 +23,7 @@ namespace NOStrategicOverlay.Core.Tests
         public readonly List<SupportNeed> Needs = new List<SupportNeed>();
         public readonly HashSet<string> Busy = new HashSet<string>();
         public readonly SideMemory Memory = new SideMemory();
+        public readonly Dictionary<string, string> Waiting = new Dictionary<string, string>();
         public readonly PlannerOptions Options = new PlannerOptions();
         private Commander commander;
         public int Seed = 1;
@@ -109,7 +110,7 @@ namespace NOStrategicOverlay.Core.Tests
             return commander.Tick(new PlannerInput
             {
                 Faction = "Blue", Now = now, Goals = Goals, EnemyGoals = EnemyGoals, Sites = Sites,
-                Memory = Memory, Units = Units, Busy = Busy, Needs = Needs, Intel = intel,
+                Memory = Memory, Units = Units, Busy = Busy, Needs = Needs, Intel = intel, Waiting = Waiting,
                 Geography = Geography.Build(
                     "Blue", Units, Memory.Contacts, Sites, now, intel, new GeographyOptions()),
                 Distances = new Straight()

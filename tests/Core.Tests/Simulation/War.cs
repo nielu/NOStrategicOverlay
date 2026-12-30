@@ -58,13 +58,15 @@ namespace NOStrategicOverlay.Core.Tests
             public string Enemy;
             public Commander Commander;
             public readonly SideMemory Memory = new SideMemory();
-            public readonly Geography Geography = new Geography(new GeographyOptions());
+            public Geography Geography;
             public readonly Dictionary<string, Contact> Tracked = new Dictionary<string, Contact>();
             public string Capital;
             /// <summary>Ticks between reinforcements, and the most vehicles it can have.</summary>
             public int Trickle = 4;
             public int Cap;
             public Plan Plan;
+            /// <summary>Used with GameOrders.</summary>
+            public readonly GroundOrders Orders = new GroundOrders(new OrderOptions());
             public readonly List<Plan> Plans = new List<Plan>();
         }
 
@@ -75,11 +77,33 @@ namespace NOStrategicOverlay.Core.Tests
         public readonly Side[] Sides = new Side[2];
         public Victory Victory = Victory.Capital;
         public int Ticks;
+        /// <summary>
+        /// Vehicles move as they do in the game: by the plugin's order rules, and one never ordered drives at
+        /// the enemy as the game has it, instead of every idle one pulling back.
+        /// </summary>
+        public bool GameOrders;
+        /// <summary>
+        /// Where no order can end: as in the game, one that would is moved back toward the vehicle.
+        /// </summary>
+        public Func<MapPoint, bool> Water;
         public string Winner;
         public int Losses;
         public int Captures;
         private readonly Random random;
         private int number;
+        private readonly Dictionary<string, MapPoint> destinations = new Dictionary<string, MapPoint>();
+
+        private bool Dry(MapPoint at)
+        {
+            return Water == null || !Water(at);
+        }
+
+        private MapPoint DryPosition(MapPoint from, MapPoint to)
+        {
+            for (var i = 0; i < 5 && !Dry(to); i++)
+                to = new MapPoint((to.X + from.X) / 2f, (to.Z + from.Z) / 2f);
+            return to;
+        }
 
         public War(int seed, PlannerOptions options = null)
         {
@@ -90,6 +114,7 @@ namespace NOStrategicOverlay.Core.Tests
                 Sides[i] = new Side
                 {
                     Name = names[i], Enemy = names[1 - i],
+                    Geography = new Geography(new GeographyOptions { CanGather = Dry }),
                     Commander = new Commander(options ?? new PlannerOptions(), new StanceOptions(), seed * 31 + i)
                 };
             }
@@ -257,13 +282,66 @@ namespace NOStrategicOverlay.Core.Tests
                 Faction = side.Name, Now = Now, Goals = GoalSolver.For(graph, side.Name),
                 EnemyGoals = GoalSolver.For(graph, side.Enemy), Sites = graph.Sites, Memory = side.Memory,
                 Units = own, Busy = new HashSet<string>(Units.Where(u => u.Holding).Select(u => u.Id)),
-                Geography = side.Geography, Distances = new Straight(), Intel = intel
+                Geography = side.Geography, Distances = new Straight(), Intel = intel,
+                Waiting = GameOrders ? side.Orders.Waiting(Reader(side)) : new Dictionary<string, string>()
             });
             side.Plans.Add(side.Plan);
         }
 
+        private Func<string, UnitState?> Reader(Side side)
+        {
+            var mine = Units.Where(u => u.Faction == side.Name && u.Speed > 0f).ToDictionary(u => u.Id);
+            return id =>
+            {
+                Unit unit;
+                return mine.TryGetValue(id, out unit)
+                    ? new UnitState { Position = unit.Position, Free = !unit.Holding, Speed = 0f }
+                    : (UnitState?)null;
+            };
+        }
+
+        private void MoveAsInGame(Side side)
+        {
+            var mine = Units.Where(u => u.Faction == side.Name && u.Speed > 0f).ToDictionary(u => u.Id);
+            var read = Reader(side);
+            var bases = Bases.Where(b => b.Site.Kind == SiteKind.Airbase).Select(b => b.Site).ToList();
+            var parks = bases.Where(b => b.Owner == side.Name).ToDictionary(b => b.Id, b => new Park(b.Position, b.Position, b.Radius));
+            side.Orders.Update(side.Plan, parks, read);
+            side.Orders.Check(Now, read);
+            OrderRequest request;
+            while ((request = side.Orders.Next(Now, read)) != null)
+            {
+                var state = read(request.Id).Value;
+                var ordered = DryPosition(state.Position, request.To);
+                destinations[request.Id] = ordered;
+                side.Orders.Issued(request.Id, Now, request.To, ordered, state);
+            }
+            var targets = bases.Where(b => b.Owner != side.Name).Select(b => b.Position).ToList();
+            foreach (var unit in mine.Values.Where(u => !u.Holding))
+            {
+                if (side.Orders.Holds(unit.Id))
+                    Drive(unit, destinations[unit.Id]);
+                else if (targets.Count > 0)
+                    Drive(unit, targets.OrderBy(t => Distance(t, unit.Position)).First());
+            }
+        }
+
+        private static void Drive(Unit unit, MapPoint to)
+        {
+            var length = Distance(unit.Position, to);
+            var step = unit.Speed * TickSeconds;
+            unit.Position = length <= step ? to : new MapPoint(
+                unit.Position.X + (to.X - unit.Position.X) * step / length,
+                unit.Position.Z + (to.Z - unit.Position.Z) * step / length);
+        }
+
         private void Move(Side side)
         {
+            if (GameOrders)
+            {
+                MoveAsInGame(side);
+                return;
+            }
             var orders = new Dictionary<string, MapPoint>();
             foreach (var operation in side.Plan.Operations)
             {
@@ -293,11 +371,7 @@ namespace NOStrategicOverlay.Core.Tests
                         continue;
                     to = homes.OrderBy(h => Distance(h, unit.Position)).First();
                 }
-                var length = Distance(unit.Position, to);
-                var step = unit.Speed * TickSeconds;
-                unit.Position = length <= step ? to : new MapPoint(
-                    unit.Position.X + (to.X - unit.Position.X) * step / length,
-                    unit.Position.Z + (to.Z - unit.Position.Z) * step / length);
+                Drive(unit, to);
             }
         }
 

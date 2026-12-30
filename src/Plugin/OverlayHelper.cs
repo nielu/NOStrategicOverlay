@@ -78,6 +78,18 @@ namespace NOStrategicOverlay
             }
         }
 
+        private void OnDestroy()
+        {
+            try
+            {
+                advisor.Shutdown();
+            }
+            catch (Exception e)
+            {
+                Report(e);
+            }
+        }
+
         // After DynamicMap.Update, so that the labels do not lag one frame behind zoom.
         private void LateUpdate()
         {

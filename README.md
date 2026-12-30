@@ -1,7 +1,7 @@
 # NOStrategicOverlay
 
 A BepInEx 5 mod for Nuclear Option that draws the strategic state of each site on the full-screen map.
-It only reads game state (except the order experiment, off by default).
+As host it also orders idle ground vehicles (`[Commander] GiveOrders`, on by default) and pays task rewards.
 
 **Version 0.1.0. Not verified in game yet.** The text and layout rules have unit tests and the plugin
 compiles against the game, but nothing has been run inside it.
@@ -79,8 +79,8 @@ With `ObjectiveTab = true` the OBJ tab of the map screen gains:
 ## Command (advisor)
 
 It runs on the host. A commander for each side reads the mission, what its side has spotted and its own
-units, and makes a plan about every `TickSeconds`. **It gives no orders.** The plan becomes a task board
-for the side's players.
+units, and makes a plan about every `TickSeconds`. The plan becomes a task board for the side's players,
+and both sides' idle vehicles carry it out (see Ground orders).
 
 - **Multiplayer:** players with the mod read the host's board; a host or client without it is left as it
   was (the host's `/nso` command is listed in `/help`).
@@ -106,6 +106,24 @@ player's or the mission's order (many types stay put where they were sent), are 
 experiment, or rearm, repair or collect wrecks by themselves. Each new mission, and a change of the host's
 side, starts it from nothing.
 
+## Ground orders
+
+With `[Commander] GiveOrders = true` the host's commanders order idle ground vehicles of both sides.
+
+- **Attack:** gather at the assembly point, then go when the plan says strike. **Defend:** go to the base.
+  Vehicles that wait are spread out, on dry ground and off the runways; at a base they stay inside its
+  capture radius, even if that leaves no room to keep well off a runway.
+  **Recon:** one vehicle drives to the target. Garrisons go to their base. A vehicle the commander has moved
+  and no longer needs drives to the nearest own base and waits; one it never moved is left to the game.
+- **Artillery** is only told to fire on the main attack's target; without one it chooses for itself.
+- **Never ordered:** vehicles a player deployed or slung, vehicles that hold position, have mission waypoints, are in a formation, are under a
+  player's or the mission's order, rearm, repair or collect wrecks, or had their own objective-seeking off.
+- **A player's order wins.** The vehicle is given back at once and left alone until it has arrived and stands.
+- A vehicle that makes no progress for 3 minutes, or whose order something else keeps replacing, is left
+  alone for 10 minutes. Orders are ignored on bridges and tried again.
+- Every vehicle gets its own behaviour back when orders are turned off, the mission or your side changes, or
+  the plan fails. Log lines start with `[orders]`.
+
 ## Keys
 
 | Key | Action |
@@ -128,6 +146,7 @@ side, starts it from nothing.
 | `MinMapZoom` | `0.5` | How far the full map zooms out, 0.2 to 1 (the game's own limit is 1) |
 | `Enabled` (section `Advisor`) | `true` | As host: the commander, its task board and its log lines |
 | `TickSeconds` (section `Advisor`) | `45` | Seconds between plans, 10 to 600 |
+| `GiveOrders` (section `Commander`) | `true` | As host: order idle ground vehicles of both sides |
 | `HideGameBasePopup` | `true` | Hides the game's hover popup over bases while the labels are on. It is the only place that lists hangars by type: press F10 until the labels are off to see it |
 | `RegionalZoom` | `10` | Zoom from which tags carry words and numbers, in map units per kilometre |
 | `NearZoom` | `40` | Zoom from which cards open, in the same unit |
@@ -240,6 +259,10 @@ Advisor, as host:
 - [ ] Only your side is shown; with `RevealAllWhenHost` both are.
 - [ ] No hitch every 45 s; `[advisor] time` lines appear again only for steps over 30 ms.
 - [ ] After a second mission, or after changing side, no old targets are left.
-- [ ] Vehicles behave as without the mod.
+- [ ] With `GiveOrders = false` vehicles behave as without the mod.
+- [ ] Idle vehicles gather, attack and defend as the Command section says; unused ones return to a base.
+- [ ] A player's order to such a vehicle holds; hold position holds; Ctrl+F8 and F8 still work.
+- [ ] Turning `GiveOrders` off in a running mission sends vehicles back to the game's own behaviour.
+- [ ] No hitch while orders go out.
 - [ ] On a multiplayer client: no Command section, no teal chips, no errors, and no `[advisor]` lines
       but one `[advisor] no plan` line for each F11.

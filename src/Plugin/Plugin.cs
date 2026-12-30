@@ -30,6 +30,7 @@ namespace NOStrategicOverlay
         internal static ConfigEntry<float> LabelScale;
         internal static ConfigEntry<bool> AdvisorEnabled;
         internal static ConfigEntry<float> AdvisorTickSeconds;
+        internal static ConfigEntry<bool> GiveOrders;
 
         internal static ConfigEntry<bool> TasksEnabled;
         internal static ConfigEntry<float> TaskRewardMultiplier;
@@ -63,9 +64,12 @@ namespace NOStrategicOverlay
                 "Size of tags and cards", new AcceptableValueRange<float>(0.5f, 3f)));
 
             AdvisorEnabled = Config.Bind("Advisor", "Enabled", true,
-                "Run the commander and its task board when you are the host; it gives no orders");
+                "Run the commander, its task board and its orders when you are the host");
             AdvisorTickSeconds = Config.Bind("Advisor", "TickSeconds", 45f, new ConfigDescription(
                 "Seconds between plans", new AcceptableValueRange<float>(AdvisorSchedule.MinimumTick, 600f)));
+
+            GiveOrders = Config.Bind("Commander", "GiveOrders", true,
+                "Both sides' commanders order their idle ground vehicles about; a player's order always wins");
 
             TasksEnabled = Config.Bind("Tasks", "Enabled", true,
                 "Put up tasks for the players and pay for finished ones, when you are the host");
@@ -106,6 +110,16 @@ namespace NOStrategicOverlay
             catch (System.Exception e)
             {
                 Log.LogWarning("The game's base popup stays: " + e.Message);
+            }
+
+            // Without it artillery picks its own targets.
+            try
+            {
+                ArtilleryOrders.Install();
+            }
+            catch (System.Exception e)
+            {
+                Log.LogWarning("Artillery keeps its own targets: " + e.Message);
             }
 
             // Without these, completed tasks go to their claimants alone.

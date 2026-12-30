@@ -210,6 +210,19 @@ namespace NOStrategicOverlay.Core.Tests
         }
 
         [Fact]
+        public void AssemblyPoint_SkipsGroundNobodyCanWaitOn()
+        {
+            var options = new GeographyOptions { CanGather = p => p.X < 4000f || p.X > 9000f };
+            var geography = new Geography(options);
+
+            var point = geography.AssemblyPoint(new MapPoint(10000f, 0f), new MapPoint(0f, 0f));
+
+            Assert.Equal(3500f, point.Value.X, 1);
+            options.CanGather = p => false;
+            Assert.Null(geography.AssemblyPoint(new MapPoint(10000f, 0f), new MapPoint(0f, 0f)));
+        }
+
+        [Fact]
         public void AssemblyPoint_IsTheStartWhenThatIsAlreadyClose()
         {
             var point = Build().AssemblyPoint(new MapPoint(1000f, 0f), new MapPoint(0f, 0f));
