@@ -185,7 +185,8 @@ game's limit and a warning is logged.
 
 ## Order experiment
 
-A debug tool, off by default (`[Experiment] Enabled`), that orders selected units with F8.
+A debug tool, off by default (`[Experiment] Enabled`), host only: F8 orders selected units or restricts what launchers
+and ship missiles fire on, F9 releases and buys vehicles.
 
 ## Build and deploy
 
