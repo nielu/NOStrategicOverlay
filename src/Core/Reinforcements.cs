@@ -62,6 +62,38 @@ namespace NOStrategicOverlay.Core
         public int Count;
     }
 
+    /// <summary>
+    /// What has been paid for and is still in stock, by type. Whatever leaves the stock, by whoever's hand,
+    /// comes off it first, so that it never comes to stand for the mission's own reserve.
+    /// </summary>
+    public class BoughtStock<T>
+    {
+        private readonly Dictionary<T, int> owed = new Dictionary<T, int>();
+
+        public IEnumerable<T> Types { get { return owed.Keys.ToList(); } }
+
+        public int Owed(T type)
+        {
+            int count;
+            return owed.TryGetValue(type, out count) ? count : 0;
+        }
+
+        public void Add(T type, int count)
+        {
+            if (count > 0)
+                owed[type] = Owed(type) + count;
+        }
+
+        public void Withdrawn(T type, int count)
+        {
+            var left = Owed(type) - count;
+            if (left > 0)
+                owed[type] = left;
+            else
+                owed.Remove(type);
+        }
+    }
+
     /// <summary>One vehicle of this type is to leave the depot nearest the place.</summary>
     public class VehicleRelease
     {
@@ -115,6 +147,19 @@ namespace NOStrategicOverlay.Core
         public static int Surplus(int count, int reserve, int bought)
         {
             return Math.Max(0, Math.Max(count - reserve, Math.Min(bought, count)));
+        }
+
+        /// <summary>
+        /// A stocked type's strength, from its ratings and its kind of vehicle. A unit's prefab has no weapons
+        /// yet to take a range from, and tractors and radar trucks are rated anti-air too.
+        /// </summary>
+        /// <param name="vehicleType">The game's name for it.</param>
+        public static Strength StockStrength(string vehicleType, float antiSurface, float antiAir, float capture)
+        {
+            // UGV for the Hexhound SAM.
+            var shoots = vehicleType == "AAA" || vehicleType == "IR_SAM" || vehicleType == "R_SAM"
+                || vehicleType == "UGV";
+            return Strength.Of(antiSurface, antiAir, shoots ? 1f : 0f, capture);
         }
 
         public static ConvoyKind Classify(int armour, int mechanised, int airDefence, int supply)
@@ -187,9 +232,12 @@ namespace NOStrategicOverlay.Core
             Demand demand)
         {
             waitingSince = demand.Logistics.HasValue ? waitingSince ?? now : (float?)null;
+            // Funds that began at nothing hold only what is earned, and that pays the players.
+            if (starting <= 0f)
+                return null;
             if (boughtAt.HasValue && now - boughtAt.Value < options.ConvoyInterval)
                 return null;
-            var floor = options.ConvoyFloor * Math.Max(0f, starting);
+            var floor = options.ConvoyFloor * starting;
             var stock = surplus.Where(s => s.Count > 0).ToList();
             var trucks = waitingSince.HasValue && now - waitingSince.Value >= options.ConvoyTruckDelay
                 && !stock.Any(s => s.Supply);

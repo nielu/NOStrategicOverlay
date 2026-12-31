@@ -16,8 +16,6 @@ namespace NOStrategicOverlay
         private const string Tag = "[reinf] ";
 
         private readonly string side;
-        /// <summary>What it has bought and not yet released.</summary>
-        private readonly Dictionary<VehicleDefinition, int> bought = new Dictionary<VehicleDefinition, int>();
         /// <summary>The types last seen in stock, by the key Core knows them by.</summary>
         private readonly Dictionary<string, VehicleDefinition> types = new Dictionary<string, VehicleDefinition>();
         private bool introduced;
@@ -64,9 +62,6 @@ namespace NOStrategicOverlay
                         continue;
                     var stock = hq.GetVehicleSupplyRemaining(type);
                     hq.ModifyUnitSupply(type, -1);
-                    int owed;
-                    if (bought.TryGetValue(type, out owed) && owed > 0)
-                        bought[type] = owed - 1;
                     Info("releases \"" + type.unitName + "\" at " + depot.name + " (" + release.Why + "), stock "
                         + stock + "->" + hq.GetVehicleSupplyRemaining(type));
                     break;
@@ -90,7 +85,9 @@ namespace NOStrategicOverlay
                 Info("needs: " + needed);
             }
 
-            // Nothing is paid for that could not be delivered.
+            // Nothing is paid for that could not be delivered, or kept count of.
+            if (!Purchases.Watching)
+                return;
             var none = Depots(hq).Count == 0;
             NoDepot(none);
             if (none)
@@ -117,13 +114,9 @@ namespace NOStrategicOverlay
             var group = groups[offer.Index];
             hq.AddConvoy(group);
             hq.AddFunds(-offer.Cost);
+            var bought = Purchases.Of(hq);
             foreach (var part in group.Constituents)
-            {
-                var type = (VehicleDefinition)part.Type;
-                int owed;
-                bought.TryGetValue(type, out owed);
-                bought[type] = owed + part.Count;
-            }
+                bought.Add((VehicleDefinition)part.Type, part.Count);
             Info("buys \"" + group.Name + "\" (" + offer.Kind + ") for " + Number(offer.Cost) + ", funds "
                 + Number(funds) + "->" + Number(hq.factionFunds) + ", needs: " + needed);
         }
@@ -131,8 +124,9 @@ namespace NOStrategicOverlay
         private void Introduce(FactionHQ hq, Commander commander, List<Faction.ConvoyGroup> groups)
         {
             Info("mission reserve " + hq.reserveVehicles + " of each type, funds " + Number(hq.factionFunds)
-                + ", convoys never take them below "
-                + Number(commander.Reinforcements.FloorShare * hq.excessFundsThreshold));
+                + (hq.excessFundsThreshold <= 0f ? ", started with none: no convoys are bought"
+                    : ", convoys never take them below "
+                        + Number(commander.Reinforcements.FloorShare * hq.excessFundsThreshold)));
             foreach (var group in groups)
                 Info("convoy \"" + group.Name + "\" is " + Kind(group) + ", costs " + Number(group.GetCost()));
         }
@@ -167,22 +161,17 @@ namespace NOStrategicOverlay
             {
                 var type = entry.Key;
                 var count = entry.Value.Count;
-                int owed;
-                if (bought.TryGetValue(type, out owed) && owed > count)
-                    bought[type] = owed = Math.Max(0, count);
-                var surplus = Reinforcements.Surplus(count, hq.reserveVehicles, owed);
+                var surplus = Reinforcements.Surplus(count, hq.reserveVehicles, Purchases.Of(hq).Owed(type));
                 if (surplus <= 0 || type.unitPrefab == null)
                     continue;
                 types[type.jsonKey] = type;
-                var unit = type.unitPrefab.GetComponent<Unit>();
                 var role = type.roleIdentity;
                 var kind = type.vehicleType;
                 found.Add(new StockVehicle
                 {
                     Type = type.jsonKey, Count = surplus,
-                    Strength = Strength.Of(
-                        role.antiSurface, role.antiAir, unit == null ? 0f : unit.GetMaxRangeAntiAir(),
-                        Mathf.Max(0f, type.captureStrength)),
+                    Strength = Reinforcements.StockStrength(
+                        kind.ToString(), role.antiSurface, role.antiAir, Mathf.Max(0f, type.captureStrength)),
                     Fighting = kind == VehicleType.MBT || kind == VehicleType.AFV || kind == VehicleType.LCV
                         || kind == VehicleType.UGV,
                     Supply = IsSupply(type)
@@ -196,7 +185,8 @@ namespace NOStrategicOverlay
             return type.unitPrefab != null && type.unitPrefab.GetComponentInChildren<Rearmer>(true) != null;
         }
 
-        private static List<VehicleDepot> Depots(FactionHQ hq)
+        /// <summary>The side's working depots.</summary>
+        internal static List<VehicleDepot> Depots(FactionHQ hq)
         {
             return UnityEngine.Object.FindObjectsByType<VehicleDepot>(FindObjectsSortMode.None)
                 .Where(d => d.HQ == hq && d.attachedUnit != null && !d.Disabled).ToList();

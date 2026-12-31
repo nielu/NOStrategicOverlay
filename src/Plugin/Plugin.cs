@@ -170,6 +170,16 @@ namespace NOStrategicOverlay
                 Log.LogWarning("The game picks its own aircraft: " + e.Message);
             }
 
+            // Without it no convoys are bought.
+            try
+            {
+                Purchases.Install(new Harmony(Guid));
+            }
+            catch (System.Exception e)
+            {
+                Log.LogWarning("No convoys are bought: " + e.Message);
+            }
+
             // Without it the game releases vehicles from the depots itself.
             try
             {

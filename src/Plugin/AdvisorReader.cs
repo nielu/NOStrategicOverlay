@@ -136,8 +136,9 @@ namespace NOStrategicOverlay
         }
 
         /// <summary>
-        /// Where a ground unit or building waits for ammunition with nothing on its way, while none of the
-        /// side's trucks is free; else null.
+        /// Where a ground unit or building waits for ammunition with no truck assigned to it, while every truck
+        /// of the side is busy or out of action; else null. The controller's missions say who serves whom: a
+        /// truck on its way still calls itself available.
         /// </summary>
         public static MapPoint? TruckNeed(FactionHQ hq)
         {
@@ -145,8 +146,14 @@ namespace NOStrategicOverlay
             if (controller == null)
                 return null;
             var served = new HashSet<Unit>();
-            foreach (var mission in controller.RearmersWithMissions)
-                served.Add(mission.RequesterUnit);
+            var busy = new HashSet<Rearmer>();
+            foreach (var mission in controller.Missions)
+            {
+                if (mission.Rearmer == null)
+                    continue;
+                served.Add(mission.Requester);
+                busy.Add(mission.Rearmer);
+            }
             Unit waiting = null;
             foreach (var unit in controller.UnitsNeedingRearm)
             {
@@ -162,7 +169,7 @@ namespace NOStrategicOverlay
             {
                 Rearmer truck;
                 if (unit is GroundVehicle && !unit.disabled && unit.NetworkHQ == hq && unit.TryGetComponent(out truck)
-                    && !truck.Naval && truck.AvailableForMission && truck.Capacity > 0f)
+                    && !truck.Naval && truck.AvailableForMission && truck.Capacity > 0f && !busy.Contains(truck))
                     return null;
             }
             return ToPoint(waiting.GlobalPosition());

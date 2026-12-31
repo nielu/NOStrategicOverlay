@@ -56,6 +56,44 @@ namespace NOStrategicOverlay.Core.Tests
             Assert.Equal(surplus, Reinforcements.Surplus(count, reserve, bought));
         }
 
+        // The ratings of the shipped types; their unit prefabs carry no weapons to take a range from.
+        [Theory]
+        [InlineData("IR_SAM", 0.74f, true)]
+        [InlineData("R_SAM", 1f, true)]
+        [InlineData("AAA", 0.67f, true)]
+        // The Hexhound SAM.
+        [InlineData("UGV", 0.5f, true)]
+        // Only against missiles.
+        [InlineData("AAA", 0.01f, false)]
+        // Tractors, fire control and radar trucks are rated anti-air but cannot shoot.
+        [InlineData("TRUCK", 1f, false)]
+        [InlineData("RDR", 1f, false)]
+        public void Which_stocked_vehicles_are_air_defence_goes_by_their_type(string type, float rating, bool is_)
+        {
+            var strength = Reinforcements.StockStrength(type, 0.1f, rating, 3f);
+
+            Assert.Equal(is_ ? rating : 0f, strength.AntiAir);
+            Assert.Equal(0.1f, strength.AntiArmour);
+            Assert.Equal(3f, strength.Capture);
+        }
+
+        [Fact]
+        public void What_leaves_stock_by_any_way_is_no_longer_owed()
+        {
+            var bought = new BoughtStock<string>();
+            bought.Add("tank", 4);
+            bought.Add("tank", 1);
+
+            bought.Withdrawn("tank", 3);
+            Assert.Equal(2, bought.Owed("tank"));
+
+            bought.Withdrawn("tank", 7);
+            bought.Withdrawn("apc", 1);
+            Assert.Equal(0, bought.Owed("tank"));
+            Assert.Equal(0, bought.Owed("apc"));
+            Assert.Empty(bought.Types);
+        }
+
         [Fact]
         public void Surplus_is_held_back_for_a_while_and_then_all_goes()
         {
@@ -195,6 +233,8 @@ namespace NOStrategicOverlay.Core.Tests
             Assert.Null(Buy(Of(), AirThreat(), funds: 599f));
             Assert.NotNull(Buy(Of(), AirThreat(), funds: 600f));
             Assert.Null(Buy(Of(), AirThreat(), funds: 0f, starting: 0f));
+            // A side that started with nothing earns only what pays its players.
+            Assert.Null(Buy(Of(), AirThreat(), funds: 5000f, starting: 0f));
             // A Gambler spends deeper, a Cautious commander less.
             Assert.NotNull(Buy(Of(PersonalityKind.Gambler), AirThreat(), funds: 300f));
             Assert.Null(Buy(Of(PersonalityKind.Cautious), AirThreat(), funds: 700f));

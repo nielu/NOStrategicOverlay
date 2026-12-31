@@ -166,19 +166,22 @@ namespace NOStrategicOverlay
         /// <summary>The game's turn to release vehicles. True if the game is not to do it itself.</summary>
         public bool DeployVehicles(FactionHQ hq)
         {
-            Side side;
-            if (!Plugin.AdvisorEnabled.Value || !Plugin.Reinforcements.Value || !running || !GameReader.IsHost
-                || !MissionManager.IsRunning || hq == null || hq.faction == null
-                || !sides.TryGetValue(hq.faction.factionName, out side) || side.Hq != hq || side.Plan == null)
+            Side side = null;
+            if (!GameReader.IsHost || !MissionManager.IsRunning || hq == null)
                 return false;
             var now = Time.timeSinceLevelLoad;
             // A commander that has stopped planning no longer runs the side.
-            if (now - side.Reinforce.PlannedAt > 3f * Plugin.AdvisorTickSeconds.Value)
-                return false;
+            var commanded = Plugin.AdvisorEnabled.Value && Plugin.Reinforcements.Value && running
+                && hq.faction != null && sides.TryGetValue(hq.faction.factionName, out side) && side.Hq == hq
+                && side.Plan != null && now - side.Reinforce.PlannedAt <= 3f * Plugin.AdvisorTickSeconds.Value;
             // While the experiment holds releases back nobody makes any.
-            if (!OrderExperiment.HoldingReleases)
+            if (OrderExperiment.HoldingReleases)
+                return commanded;
+            if (commanded)
                 side.Reinforce.Release(hq, side.Commander, side.Plan.Demand, now);
-            return true;
+            else
+                Purchases.Deliver(hq);
+            return commanded;
         }
 
         /// <summary>Call every frame.</summary>

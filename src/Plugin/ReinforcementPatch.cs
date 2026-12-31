@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using HarmonyLib;
 
 namespace NOStrategicOverlay
@@ -10,7 +11,7 @@ namespace NOStrategicOverlay
     internal static class ReinforcementPatch
     {
         public static AdvisorHost Host;
-        private static bool warned;
+        private static readonly HashSet<string> Logged = new HashSet<string>();
 
         public static void Install(Harmony harmony)
         {
@@ -28,9 +29,8 @@ namespace NOStrategicOverlay
             }
             catch (Exception e)
             {
-                if (!warned)
+                if (Logged.Add(e.Message))
                     Plugin.Log.LogError("[reinf] the game releases vehicles itself, after an error: " + e);
-                warned = true;
                 return true;
             }
         }
