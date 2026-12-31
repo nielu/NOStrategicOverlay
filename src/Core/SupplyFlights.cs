@@ -10,8 +10,11 @@ namespace NOStrategicOverlay.Core
         public string Id;
         /// <summary>Of its type.</summary>
         public string Name;
+        /// <summary>The game recorded its delivery, which it does for helicopters only.</summary>
         public bool Delivered;
         public bool Disabled;
+        /// <summary>Loads still aboard.</summary>
+        public int Cargo;
     }
 
     public class SupplyFlightEnd
@@ -28,6 +31,8 @@ namespace NOStrategicOverlay.Core
         private readonly SortedDictionary<string, string> open =
             new SortedDictionary<string, string>(StringComparer.Ordinal);
         private readonly HashSet<string> told = new HashSet<string>(StringComparer.Ordinal);
+        /// <summary>Those seen with a load aboard: an empty hold then means it was dropped.</summary>
+        private readonly HashSet<string> loaded = new HashSet<string>(StringComparer.Ordinal);
 
         /// <summary>The flights that have now ended.</summary>
         /// <param name="seen">All those there now: one seen before and not among them is gone.</param>
@@ -40,8 +45,12 @@ namespace NOStrategicOverlay.Core
                 there.Add(flight.Id);
                 if (told.Contains(flight.Id))
                     continue;
-                if (flight.Delivered || flight.Disabled)
-                    ended.Add(End(flight.Id, flight.Name, flight.Delivered));
+                if (flight.Cargo > 0)
+                    loaded.Add(flight.Id);
+                var delivered = flight.Delivered
+                    || (!flight.Disabled && flight.Cargo <= 0 && loaded.Contains(flight.Id));
+                if (delivered || flight.Disabled)
+                    ended.Add(End(flight.Id, flight.Name, delivered));
                 else
                     open[flight.Id] = flight.Name;
             }

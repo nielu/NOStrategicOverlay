@@ -312,7 +312,9 @@ namespace NOStrategicOverlay
                 seen.Add(new SupplyFlight
                 {
                     Id = unit.Id, Name = aircraft.definition.unitName, Disabled = aircraft.disabled,
-                    Delivered = pilot != null && pilot.flightInfo.LastCargoDelivery != 0f
+                    Delivered = pilot != null && pilot.flightInfo.LastCargoDelivery != 0f,
+                    Cargo = aircraft.weaponStations
+                        .Where(s => s.WeaponInfo != null && s.WeaponInfo.cargo).Sum(s => s.Ammo)
                 });
             }
             foreach (var end in supplies.Observe(seen))
