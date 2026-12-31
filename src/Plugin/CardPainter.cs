@@ -8,9 +8,14 @@ namespace NOStrategicOverlay
     /// <summary>Paints the zoomed-in card: requests, gauges and the delivery board.</summary>
     internal class CardPainter
     {
-        private const float MinimumWidth = 392f;
+        // The card is only as wide as what is on it; rows of chips and gauges wrap at this.
+        private const float LongestRow = 372f;
         private const float Left = 10f;
         private const float ColumnGap = 16f;
+        private const float ChipGap = 12f;
+        private const float GaugeGap = 18f;
+        /// <summary>For the note on destroyed factories, which wraps.</summary>
+        private const float NoteWidth = 220f;
         // Time, progress bar and the gaps around them.
         private const float ProductsAt = 32f + 6f + 30f + 6f;
 
@@ -29,7 +34,7 @@ namespace NOStrategicOverlay
             var chips = CardContent.Chips(label);
             var columns = DeliveryBoard.Columns(label.Deliveries);
 
-            var column = (MinimumWidth - 2 * Left - ColumnGap) / 2f;
+            var column = 0f;
             foreach (var rows in columns)
             {
                 foreach (var row in rows)
@@ -38,11 +43,26 @@ namespace NOStrategicOverlay
                         column = Mathf.Max(column, ProductsAt + metrics.Width(line, 11f, false));
                 }
             }
-            var width = Mathf.Max(MinimumWidth, 2 * Left + 2 * column + ColumnGap);
             var title = TagContent.Heading(label.Name, name);
-            width = Mathf.Max(width, metrics.Width(title, 10f, true) + 2 * Left);
+            var content = metrics.Width(title, 10f, true);
+            var chipWidths = new List<float>();
             foreach (var chip in chips)
-                width = Mathf.Max(width, ChipLineWidth(chip) + 2 * Left);
+                chipWidths.Add(ChipLineWidth(chip));
+            content = Mathf.Max(content, CardLayout.Row(chipWidths, ChipGap, LongestRow));
+            if (label.Detailed)
+                content = Mathf.Max(content, CardLayout.Row(GaugeWidths(label), GaugeGap, LongestRow));
+            if (label.Deliveries.Count + label.Destroyed.Count > 0)
+            {
+                content = Mathf.Max(content, metrics.Width("PRODUCTION", 9f, false));
+                content = Mathf.Max(content, columns[1].Count > 0 ? 2 * column + ColumnGap : column);
+                if (label.Destroyed.Count > 0)
+                    content = Mathf.Max(content, NoteWidth);
+            }
+            var known = CardContent.KnownFactories(label);
+            if (known != null)
+                content = Mathf.Max(content, 15f + metrics.Width(known, 11f, false));
+            // A unit to spare, or rounding would wrap a row that just fits.
+            var width = Mathf.Ceil(content) + 1f + 2 * Left;
 
             panel.Begin();
             // The height is known only at the end.
@@ -57,7 +77,6 @@ namespace NOStrategicOverlay
             if (label.Deliveries.Count + label.Destroyed.Count > 0)
                 y = Production(panel, label, columns, y, width, column);
 
-            var known = CardContent.KnownFactories(label);
             if (known != null)
             {
                 panel.Box(Left, y + 1f, 12f, 12f, Palette.Muted, Sprites.Icon(Glyph.Factory));
@@ -93,9 +112,72 @@ namespace NOStrategicOverlay
                 var used = tags.DrawChip(panel, chip, false, x, y) + 6f;
                 if (chip.Note != null)
                     panel.Text(chip.Note, x + used, y, line - used, 14f, 10f, Palette.Muted, false);
-                x += line + 12f;
+                x += line + ChipGap;
             }
             return y + 22f;
+        }
+
+        private static string Buildings(SiteLabel label)
+        {
+            return label.Health.Standing + "/" + label.Health.Total;
+        }
+
+        private static string Repairable(SiteLabel label)
+        {
+            return label.Health.Repairable > 0 ? label.Health.Repairable + " repairable" : null;
+        }
+
+        private static bool ShowsBuildings(SiteLabel label)
+        {
+            return label.Health != null && label.Kind == SiteKind.Airbase;
+        }
+
+        private float BuildingsWidth(SiteLabel label)
+        {
+            var repairable = Repairable(label);
+            return 66f + metrics.Width(Buildings(label), 11f, true)
+                + (repairable != null ? 6f + metrics.Width(repairable, 10f, false) : 0f);
+        }
+
+        // One pip per hangar, unless there are too many to tell apart.
+        private static int Pips(SiteLabel label)
+        {
+            return label.HangarsTotal <= 24 ? label.HangarsTotal : 0;
+        }
+
+        private static float PipsWidth(SiteLabel label)
+        {
+            return Pips(label) > 0 ? Pips(label) * 6f - 2f + 6f : 0f;
+        }
+
+        private float HangarsWidth(SiteLabel label)
+        {
+            return PipsWidth(label) + metrics.Width(label.HangarsUsable + "/" + label.HangarsTotal, 11f, true);
+        }
+
+        private float WarheadsWidth(SiteLabel label)
+        {
+            return 15f + metrics.Width(label.Warheads.Value.ToString(), 11f, true);
+        }
+
+        private float ControlWidth(SiteLabel label)
+        {
+            return 66f + metrics.Width(label.Contest.OwnerPercent + "%", 11f, true);
+        }
+
+        /// <summary>What each gauge takes of a row, its heading included.</summary>
+        private List<float> GaugeWidths(SiteLabel label)
+        {
+            var widths = new List<float>();
+            if (ShowsBuildings(label))
+                widths.Add(Mathf.Max(BuildingsWidth(label), metrics.Width("BUILDINGS", 9f, false)));
+            if (label.HangarsTotal > 0)
+                widths.Add(Mathf.Max(HangarsWidth(label), metrics.Width("HANGARS", 9f, false)));
+            if (label.Warheads.HasValue)
+                widths.Add(Mathf.Max(WarheadsWidth(label), metrics.Width("WARHEADS", 9f, false)));
+            if (label.Contest != null)
+                widths.Add(Mathf.Max(ControlWidth(label), metrics.Width("CONTROL", 9f, false)));
+            return widths;
         }
 
         private float Gauges(Panel panel, SiteLabel label, float y, float width)
@@ -103,13 +185,12 @@ namespace NOStrategicOverlay
             var x = Left;
             var top = y;
             var any = false;
-            if (label.Health != null && label.Kind == SiteKind.Airbase)
+            if (ShowsBuildings(label))
             {
-                var count = label.Health.Standing + "/" + label.Health.Total;
-                var repairable = label.Health.Repairable > 0 ? label.Health.Repairable + " repairable" : null;
+                var count = Buildings(label);
+                var repairable = Repairable(label);
                 var countWidth = metrics.Width(count, 11f, true);
-                var total = 66f + countWidth
-                    + (repairable != null ? 6f + metrics.Width(repairable, 10f, false) : 0f);
+                var total = BuildingsWidth(label);
                 Gauge(panel, "BUILDINGS", total, ref x, ref top, width);
                 Bar(panel, x, top + 19f, 60f, Palette.Empty, label.Health.StandingFraction,
                     label.Health.RepairableFraction, Palette.Of(label.Side));
@@ -119,16 +200,15 @@ namespace NOStrategicOverlay
                     panel.Text(repairable, x + 72f + countWidth, top + 15f, total - 72f - countWidth, 12f, 10f,
                         Palette.Amber, false);
                 }
-                x += Mathf.Max(total, metrics.Width("BUILDINGS", 9f, false)) + 18f;
+                x += Mathf.Max(total, metrics.Width("BUILDINGS", 9f, false)) + GaugeGap;
                 any = true;
             }
             if (label.HangarsTotal > 0)
             {
                 var count = label.HangarsUsable + "/" + label.HangarsTotal;
-                // One pip per hangar, unless there are too many to tell apart.
-                var pips = label.HangarsTotal <= 24 ? label.HangarsTotal : 0;
-                var bar = pips > 0 ? pips * 6f - 2f + 6f : 0f;
-                var total = bar + metrics.Width(count, 11f, true);
+                var pips = Pips(label);
+                var bar = PipsWidth(label);
+                var total = HangarsWidth(label);
                 Gauge(panel, "HANGARS", total, ref x, ref top, width);
                 for (var i = 0; i < pips; i++)
                 {
@@ -137,23 +217,23 @@ namespace NOStrategicOverlay
                         usable ? null : Sprites.Box(1f, true));
                 }
                 panel.Text(count, x + bar, top + 15f, total - bar, 12f, 11f, Palette.Ink, true);
-                x += Mathf.Max(total, metrics.Width("HANGARS", 9f, false)) + 18f;
+                x += Mathf.Max(total, metrics.Width("HANGARS", 9f, false)) + GaugeGap;
                 any = true;
             }
             if (label.Warheads.HasValue)
             {
                 var count = label.Warheads.Value.ToString();
-                var total = 15f + metrics.Width(count, 11f, true);
+                var total = WarheadsWidth(label);
                 Gauge(panel, "WARHEADS", total, ref x, ref top, width);
                 panel.Box(x, top + 15f, 12f, 12f, Palette.Warhead, Sprites.Icon(Glyph.Warhead));
                 panel.Text(count, x + 15f, top + 15f, total - 15f, 12f, 11f, Palette.Ink, true);
-                x += Mathf.Max(total, metrics.Width("WARHEADS", 9f, false)) + 18f;
+                x += Mathf.Max(total, metrics.Width("WARHEADS", 9f, false)) + GaugeGap;
                 any = true;
             }
             if (label.Contest != null)
             {
                 var percent = label.Contest.OwnerPercent + "%";
-                var total = 66f + metrics.Width(percent, 11f, true);
+                var total = ControlWidth(label);
                 Gauge(panel, "CONTROL", total, ref x, ref top, width);
                 panel.Box(x, top + 19f, 60f, 4f, Palette.Against(label.Side), Sprites.Box(2f, false));
                 var owned = 60f * Mathf.Clamp01(label.Contest.OwnerShare);

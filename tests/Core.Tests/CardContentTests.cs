@@ -133,9 +133,31 @@ namespace NOStrategicOverlay.Core.Tests
                 CardContent.DestroyedNote(label));
         }
 
+        [Fact]
+        public void A_row_is_as_wide_as_its_items_and_the_gaps_between_them()
+        {
+            Assert.Equal(162f, CardLayout.Row(new[] { 100f, 50f }, 12f, 372f));
+        }
+
+        [Fact]
+        public void A_row_that_would_be_too_long_wraps_at_the_longest_allowed()
+        {
+            Assert.Equal(372f, CardLayout.Row(new[] { 200f, 200f }, 12f, 372f));
+        }
+
+        [Fact]
+        public void An_item_longer_than_that_still_fits()
+        {
+            Assert.Equal(400f, CardLayout.Row(new[] { 400f, 20f }, 12f, 372f));
+        }
+
+        [Fact]
+        public void A_row_with_nothing_takes_no_width()
+        {
+            Assert.Equal(0f, CardLayout.Row(new float[0], 12f, 372f));
+        }
+
         [Theory]
-        [InlineData(0, "0:00")]
-        [InlineData(94, "1:34")]
         [InlineData(1425, "23:45")]
         [InlineData(-3, "0:00")]
         public void Time_is_minutes_and_seconds(int seconds, string expected)

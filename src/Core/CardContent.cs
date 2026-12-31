@@ -56,6 +56,24 @@ namespace NOStrategicOverlay.Core
         }
     }
 
+    /// <summary>How wide the card's content needs to be.</summary>
+    public static class CardLayout
+    {
+        /// <summary>
+        /// Items side by side with gaps, wrapping at the longest allowed; never narrower than the widest item.
+        /// </summary>
+        public static float Row(IEnumerable<float> items, float gap, float longest)
+        {
+            var widths = items.ToList();
+            if (widths.Count == 0)
+                return 0f;
+            var all = widths.Sum() + gap * (widths.Count - 1);
+            var widest = widths.Max();
+            var row = all < longest ? all : longest;
+            return row > widest ? row : widest;
+        }
+    }
+
     public class BoardRow
     {
         public Delivery Delivery;
