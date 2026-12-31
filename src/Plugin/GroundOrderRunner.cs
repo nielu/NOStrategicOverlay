@@ -237,7 +237,8 @@ namespace NOStrategicOverlay
             NavigateField.SetValue(vehicle, false);
             order.Ordered = vehicle.GetDestination();
             orders.Issued(request.Id, now, request.To, ToPoint(point), Read(request.Id).Value);
-            Plugin.Log.LogInfo(Tag + side + " " + request.Id + " to " + Number(point.x) + "," + Number(point.z));
+            Plugin.Log.LogInfo(Tag + side + " " + request.Id + " to " + Number(point.x) + "," + Number(point.z)
+                + " " + request.Why);
         }
 
         /// <summary>Someone else gave an ordered vehicle a destination; it has handled it already.</summary>

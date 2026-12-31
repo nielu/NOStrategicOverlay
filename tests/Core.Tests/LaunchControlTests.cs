@@ -110,6 +110,34 @@ namespace NOStrategicOverlay.Core.Tests
             Assert.Equal(new[] { "a>factoryx2", "b>factoryx2", "c>factoryx2", "d>factoryx1" }, Orders(plan));
         }
 
+        /// <summary>Ten launchers against one target under a battery that takes this many.</summary>
+        private static LaunchPlan UnderSam(LaunchTarget target, int soak)
+        {
+            var targets = new[] { target };
+            var launchers = Enumerable.Range(0, 10).Select(i => Launcher("l" + i, targets)).ToArray();
+            return Of().Plan(Picture(launchers, targets, 100f, Sam(40000f, soak)));
+        }
+
+        [Fact]
+        public void A_defended_vehicle_gets_a_salvo_of_eight_at_most()
+        {
+            var vehicle = Target("aa", LaunchTargetKind.AirDefence, 40000f, 20f, false);
+            // One to destroy it and six for the battery to take.
+            Assert.Equal(7, UnderSam(vehicle, 4).Orders.Sum(o => o.Missiles));
+
+            // Nine would get through: none are sent, rather than eight.
+            var left = UnderSam(vehicle, 5);
+            Assert.Empty(left.Orders);
+            Assert.Equal(1, left.Defended);
+        }
+
+        [Fact]
+        public void A_defended_building_takes_whatever_salvo_gets_through()
+        {
+            var building = Target("radar", LaunchTargetKind.AirDefence);
+            Assert.Equal(9, UnderSam(building, 5).Orders.Sum(o => o.Missiles));
+        }
+
         [Theory]
         [InlineData(PersonalityKind.Gambler, 3, true)]
         [InlineData(PersonalityKind.Aggressive, 3, true)]

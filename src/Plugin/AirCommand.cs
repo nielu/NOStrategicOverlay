@@ -37,6 +37,7 @@ namespace NOStrategicOverlay
         private static readonly HashSet<string> Logged = new HashSet<string>();
         private readonly SpawnBook book = new SpawnBook();
         private readonly AirDirector director = new AirDirector();
+        private readonly SupplyFlights supplies = new SupplyFlights();
         private readonly Dictionary<string, MapPoint> missions = new Dictionary<string, MapPoint>();
         private Dictionary<string, Entry> catalogue;
 
@@ -276,10 +277,12 @@ namespace NOStrategicOverlay
         private List<AirUnit> Look(FactionHQ hq, float now)
         {
             var seen = new List<SeenAircraft>();
+            var byId = new Dictionary<string, Aircraft>(StringComparer.Ordinal);
             foreach (var aircraft in Active(hq))
             {
                 if (aircraft == null || aircraft.definition == null)
                     continue;
+                byId[IntelReader.IdOf(aircraft)] = aircraft;
                 var position = aircraft.GlobalPosition();
                 var hangar = aircraft.NetworkspawningHangar;
                 seen.Add(new SeenAircraft
@@ -291,7 +294,32 @@ namespace NOStrategicOverlay
                     Spent = Spent(aircraft)
                 });
             }
-            return book.Observe(seen, now);
+            var flying = book.Observe(seen, now);
+            LogDeliveries(hq, flying, byId);
+            return flying;
+        }
+
+        /// <summary>How each supply or repair aircraft the commander put up ends.</summary>
+        private void LogDeliveries(FactionHQ hq, List<AirUnit> flying, Dictionary<string, Aircraft> byId)
+        {
+            var seen = new List<SupplyFlight>();
+            foreach (var unit in flying)
+            {
+                Aircraft aircraft;
+                if (unit.SpawnedFor == null || !AirChooser.Carries(unit.Can) || !byId.TryGetValue(unit.Id, out aircraft))
+                    continue;
+                var pilot = aircraft.pilots != null && aircraft.pilots.Length > 0 ? aircraft.pilots[0] : null;
+                seen.Add(new SupplyFlight
+                {
+                    Id = unit.Id, Name = aircraft.definition.unitName, Disabled = aircraft.disabled,
+                    Delivered = pilot != null && pilot.flightInfo.LastCargoDelivery != 0f
+                });
+            }
+            foreach (var end in supplies.Observe(seen))
+            {
+                Plugin.Log.LogInfo("[supply] " + hq.faction.factionName + " " + end.Name + " " + end.Id
+                    + (end.Delivered ? " delivered" : " ended without delivering"));
+            }
         }
 
         /// <summary>Out of something or low on fuel, which sends the game's AI home, or already going.</summary>

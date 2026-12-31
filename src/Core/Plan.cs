@@ -313,6 +313,11 @@ namespace NOStrategicOverlay.Core
         public float LaunchClusterRadius = 2000f;
         /// <summary>The least value of an air defence worth a ballistic missile.</summary>
         public float LaunchMinValue = 5f;
+        /// <summary>
+        /// The most missiles sent on a defended target that is neither a building nor a ship; one that needs
+        /// more to get through is left.
+        /// </summary>
+        public int LaunchVehicleSalvo = 8;
 
         /// <summary>
         /// A warship stands this share of its weapons' reach from what it covers or supports, and no farther

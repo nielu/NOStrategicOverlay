@@ -219,7 +219,7 @@ namespace NOStrategicOverlay.Core
 
         /// <summary>
         /// The orders that will get through to the target, taken from the missiles left; null if its defences
-        /// cannot be saturated, or are not to be. A ship's defences never keep it safe: it gets a salvo sized
+        /// cannot be saturated, or are not to be, or a vehicle's would take too many. A ship's defences never keep it safe: it gets a salvo sized
         /// to them, or all there is if that is less.
         /// </summary>
         private List<LaunchOrder> Salvo(
@@ -243,6 +243,8 @@ namespace NOStrategicOverlay.Core
                 return null;
             var wanted = Math.Max(1, (int)Math.Ceiling(need))
                 + (soak > 0 ? (int)Math.Ceiling(soak * options.SaturationMargin) : 0);
+            if (soak > 0 && !ship && !target.Building && wanted > options.LaunchVehicleSalvo)
+                return null;
             // The game lets no second launcher put a nuclear warhead on a target another is about to.
             var firing = kind == LauncherKind.Nuclear ? able.Where(l => left[l.Id] >= wanted).Take(1).ToList() : able;
             var there = firing.Sum(l => left[l.Id]);

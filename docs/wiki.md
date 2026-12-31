@@ -86,6 +86,7 @@ target from it holds its fire.
   Other buildings are not fired on with conventional warheads, and ballistic missiles skip minor air defences.
 - **Air defences:** against missile defences the salvo is made large enough to get through, or the target is left
   alone. Enemy ships are fired on anyway, with what there is.
+- **Vehicles:** a single defended vehicle gets at most 8 missiles; a better defended one is left.
 - **Nuclear:** only factories and clusters of strategic buildings, never within 3 km of your units, buildings,
   bases or players. A defended one is fired on only if a single launcher has enough warheads to get through.
 - A target just fired on is left alone for at least 3 minutes.

@@ -119,14 +119,17 @@ namespace NOStrategicOverlay
                 var mine = result.Orders.Where(o => o.Launcher == control.Key)
                     .Select(o => Name(names, o.Target) + " x" + o.Missiles).ToArray();
                 var launcher = picture.Launchers.First(l => l.Id == control.Key);
+                var waiting = mine.Length == 0 && launcher.Kind != LauncherKind.Ship && !Escalated();
                 var line = mine.Length > 0 ? "may fire on " + string.Join(", ", mine)
-                    : "holds fire, " + (launcher.Kind != LauncherKind.Ship && !Escalated()
+                    : "holds fire, " + (waiting
                         ? "escalation is not past the strategic threshold"
                         : "the game offers it " + launcher.Needs.Count + " targets and none is ordered");
+                // How many it is offered changes all the time and is no news by itself.
+                var reason = mine.Length > 0 || waiting ? line : "holds fire, none is ordered";
                 string last;
-                if (said.TryGetValue(control.Value, out last) && last == line)
+                if (said.TryGetValue(control.Value, out last) && last == reason)
                     continue;
-                said[control.Value] = line;
+                said[control.Value] = reason;
                 var unit = LauncherPatch.UnitOf(control.Value);
                 Info(unit.definition.unitName + " " + IntelReader.IdOf(unit) + " " + line);
             }
