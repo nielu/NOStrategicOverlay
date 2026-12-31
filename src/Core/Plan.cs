@@ -314,6 +314,24 @@ namespace NOStrategicOverlay.Core
         /// <summary>The least value of an air defence worth a ballistic missile.</summary>
         public float LaunchMinValue = 5f;
 
+        /// <summary>
+        /// A warship stands this share of its weapons' reach from what it covers or supports, and no farther
+        /// than ShipStandoff (metres).
+        /// </summary>
+        public float ShipStandoffShare = 0.6f;
+        public float ShipStandoff = 15000f;
+        /// <summary>Over 1 keeps warships farther off both that and known enemies.</summary>
+        public float ShipCaution = 1f;
+        /// <summary>Kept beyond the reach of what a warship stays away from (metres).</summary>
+        public float ShipMargin = 1000f;
+        /// <summary>Longer reaches of enemy guns ashore and at sea are not stayed out of (metres).</summary>
+        public float ShipCoastReach = 10000f;
+        public float ShipSeaReach = 20000f;
+        /// <summary>Between two warships' stations (metres).</summary>
+        public float ShipSpacing = 600f;
+        /// <summary>A warship is not moved less far than this (metres): it turns too widely.</summary>
+        public float ShipLeg = 1500f;
+
         public PlannerOptions Copy()
         {
             return (PlannerOptions)MemberwiseClone();

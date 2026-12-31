@@ -360,6 +360,7 @@ namespace NOStrategicOverlay
                 Info("skip " + Describe(ship) + ": no ShipAI");
                 return;
             }
+            FleetRunner.Surrender(ship);
             var previous = Forget(ship);
             var holding = ship.holdPosition;
             var record = OrderRecord.Next(previous != null ? previous.Record : null, method, holding);

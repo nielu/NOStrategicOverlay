@@ -16,8 +16,8 @@ namespace NOStrategicOverlay
     /// Runs both sides' commanders on the host, one step a frame, and holds their plans and task boards.
     /// What it does to the game: orders idle vehicles (GroundOrderRunner), chooses the AI aircraft that are put
     /// up and where they fly (AirCommand, AirPilots), releases vehicles from the depots and buys convoys
-    /// (ReinforcementRunner), chooses what long-range missiles are for (LauncherRunner), pays for finished tasks
-    /// and tells those paid.
+    /// (ReinforcementRunner), chooses what long-range missiles are for (LauncherRunner), places idle warships
+    /// (FleetRunner), pays for finished tasks and tells those paid.
     /// </summary>
     internal class AdvisorHost
     {
@@ -36,6 +36,8 @@ namespace NOStrategicOverlay
         /// <summary>How often the recording is brought up to date.</summary>
         private const float TacviewSeconds = 1f;
         private const double SlowOrder = 10;
+        /// <summary>How often ships are looked at, and at most one ordered per side.</summary>
+        private const float ShipSeconds = 1f;
         /// <summary>After orders failed altogether.</summary>
         private const float RetryOrderSeconds = 60f;
 
@@ -65,6 +67,7 @@ namespace NOStrategicOverlay
             public readonly AirCommand Air = new AirCommand();
             public ReinforcementRunner Reinforce;
             public LauncherRunner Launch;
+            public FleetRunner Ships;
         }
 
         private readonly AdvisorSchedule schedule = new AdvisorSchedule();
@@ -94,6 +97,7 @@ namespace NOStrategicOverlay
         private float nextCheck;
         private float nextOrder;
         private float nextSteer;
+        private float nextShips;
         private float nextTacview;
         private int nextSide;
         private readonly TacviewLog tacview = new TacviewLog();
@@ -240,6 +244,7 @@ namespace NOStrategicOverlay
                 StepRoads();
                 StepOrders(now);
                 StepAircraft(now);
+                StepShips(now);
                 StepTacview(now);
                 if (now >= nextWatch)
                 {
@@ -271,6 +276,52 @@ namespace NOStrategicOverlay
         private static bool Directing
         {
             get { return Plugin.AdvisorEnabled.Value && Plugin.DirectAircraft.Value && AirCommand.Possible(); }
+        }
+
+        private static bool Sailing
+        {
+            get { return Plugin.Ships.Value && FleetRunner.Possible(); }
+        }
+
+        private void StepShips(float now)
+        {
+            if (now < nextShips)
+                return;
+            nextShips = now + ShipSeconds;
+            foreach (var side in sides.Values)
+            {
+                try
+                {
+                    if (!Sailing)
+                        side.Ships.ReleaseAll("ships are off");
+                    // A commander that has stopped planning no longer runs the side.
+                    else if (side.Plan == null
+                        || Time.timeSinceLevelLoad - side.Reinforce.PlannedAt > 3f * Plugin.AdvisorTickSeconds.Value)
+                        side.Ships.ReleaseAll("no plan");
+                    else
+                    {
+                        side.Ships.Check();
+                        side.Ships.Order();
+                    }
+                }
+                catch (Exception e)
+                {
+                    LogOnce("ships " + side.Name, e);
+                    ReleaseShips(side, "an error");
+                }
+            }
+        }
+
+        private void ReleaseShips(Side side, string why)
+        {
+            try
+            {
+                side.Ships.ReleaseAll(why);
+            }
+            catch (Exception e)
+            {
+                LogOnce("release ships", e);
+            }
         }
 
         /// <summary>What the commander is told about aircraft and nuclear weapons.</summary>
@@ -367,6 +418,7 @@ namespace NOStrategicOverlay
                 {
                     LogOnce("release", e);
                 }
+                ReleaseShips(side, why);
             }
         }
 
@@ -625,6 +677,7 @@ namespace NOStrategicOverlay
             ReleaseOrders("mission or side changed");
             AirPilots.ReleaseAll(null, "mission or side changed");
             nextSteer = 0f;
+            nextShips = 0f;
             nextCheck = 0f;
             nextOrder = 0f;
             schedule.Reset();
@@ -658,6 +711,7 @@ namespace NOStrategicOverlay
             {
                 side.Orders.ReleaseAll("the side is gone");
                 side.Air.Cancel();
+                ReleaseShips(side, "the side is gone");
                 return;
             }
             switch (work.Step)
@@ -713,7 +767,8 @@ namespace NOStrategicOverlay
                         Judge = new TaskJudge(judging),
                         Orders = new GroundOrderRunner(name),
                         Reinforce = new ReinforcementRunner(name),
-                        Launch = new LauncherRunner(name)
+                        Launch = new LauncherRunner(name),
+                        Ships = new FleetRunner(name)
                     };
                     sides.Add(name, side);
                     Plugin.Log.LogInfo(Tag + "commander for " + name + ", seed " + seed
@@ -728,6 +783,7 @@ namespace NOStrategicOverlay
             {
                 side.Orders.ReleaseAll("the side is gone");
                 side.Air.Cancel();
+                ReleaseShips(side, "the side is gone");
             }
             schedule.SetSides(ticking.Count);
         }
@@ -763,6 +819,7 @@ namespace NOStrategicOverlay
                 // Orders from an old plan are not left standing.
                 side.Orders.ReleaseAll("no plan");
                 side.Air.Cancel();
+                ReleaseShips(side, "no plan");
                 return;
             }
             var input = new PlannerInput
@@ -797,6 +854,7 @@ namespace NOStrategicOverlay
             {
                 side.Orders.ReleaseAll("an error");
                 side.Air.Cancel();
+                ReleaseShips(side, "an error");
                 throw;
             }
             // What the missions are to hit is found by id.
@@ -809,6 +867,22 @@ namespace NOStrategicOverlay
             if (Plugin.Reinforcements.Value && Plugin.BuyConvoys.Value && !OrderExperiment.HoldingReleases)
                 Run("convoys " + side.Name, () => side.Reinforce.Buy(
                     side.Hq, side.Commander, plan.Demand, Time.timeSinceLevelLoad));
+            if (Sailing)
+            {
+                Run("ships " + side.Name, () =>
+                {
+                    try
+                    {
+                        side.Ships.Take(side.Hq, plan, side.Commander.Fleet);
+                    }
+                    catch
+                    {
+                        // Back to the game rather than left on old orders.
+                        side.Ships.ReleaseAll("an error");
+                        throw;
+                    }
+                });
+            }
             tacview.Planned(side.Name, plan, id => NameOf(id, null));
             UpdateTasks(side, plan);
             Version++;

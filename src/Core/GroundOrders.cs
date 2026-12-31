@@ -316,6 +316,28 @@ namespace NOStrategicOverlay.Core
             }
         }
 
+        /// <summary>
+        /// As Update, for units that each have a point of their own to be at, as warships do. A held one that
+        /// is not listed is released at the next Check.
+        /// </summary>
+        public void Want(IReadOnlyDictionary<string, MapPoint> points)
+        {
+            foreach (var id in entries.Keys.Where(id => !points.ContainsKey(id)).ToList())
+            {
+                if (entries[id].Held)
+                    entries[id].Wanted = null;
+                else
+                    entries.Remove(id);
+            }
+            foreach (var point in points)
+            {
+                Entry entry;
+                if (!entries.TryGetValue(point.Key, out entry))
+                    entries.Add(point.Key, entry = new Entry());
+                entry.Centre = entry.Wanted = point.Value;
+            }
+        }
+
         private static Aim At(Park park)
         {
             return new Aim { Point = park.At, Spread = true, Park = park };

@@ -105,6 +105,8 @@ namespace NOStrategicOverlay.Core
             public float Saturation;
             /// <summary>AirWatch.</summary>
             public float AirWatch = 1f;
+            /// <summary>ShipCaution.</summary>
+            public float Ships = 1f;
         }
 
         private static readonly ConvoyKind[] ArmourFirst =
@@ -128,14 +130,14 @@ namespace NOStrategicOverlay.Core
                     {
                         Margin = 0.92f, AttackAt = 0.9f, Patience = 0.5f, Defend = 0.9f, Reserve = 0.5f,
                         PerGarrison = 1.4f, Hold = 0f, Floor = 0.7f, BuyEvery = 0.67f, BuyEarly = true,
-                        Convoys = ArmourFirst, Saturation = 1f
+                        Convoys = ArmourFirst, Saturation = 1f, Ships = 0.7f
                     };
                 case PersonalityKind.Cautious:
                     return new Lean
                     {
                         Margin = 1.1f, AttackAt = 1.05f, Patience = 1.2f, Defend = 1.1f, DefenceValue = 1.25f,
                         Reserve = 1.25f, Recon = 1.3f, Hold = 1.5f, Floor = 1.3f, BuyEvery = 1.4f,
-                        Convoys = AirDefenceFirst, AirWatch = 2f, WaitsForSuppression = true
+                        Convoys = AirDefenceFirst, AirWatch = 2f, WaitsForSuppression = true, Ships = 1.35f
                     };
                 case PersonalityKind.AirFocused:
                     return new Lean
@@ -154,7 +156,7 @@ namespace NOStrategicOverlay.Core
                     {
                         Margin = 1.2f, AttackAt = 1.1f, Patience = 1.5f, Defend = 1.2f, DefenceValue = 1.6f,
                         Reserve = 1.5f, PerGarrison = 0.6f, OwnSupplies = 2.2f, Hold = 2.5f, Floor = 1.2f,
-                        Convoys = AirDefenceFirst, AirWatch = 2f
+                        Convoys = AirDefenceFirst, AirWatch = 2f, Ships = 1.4f
                     };
                 case PersonalityKind.Methodical:
                     return new Lean
@@ -168,7 +170,7 @@ namespace NOStrategicOverlay.Core
                     {
                         Margin = 0.8f, AttackAt = 0.85f, Patience = 0.4f, Reserve = 0f, PerGarrison = 2f,
                         NearEqual = 0.75f, Hold = 0f, Floor = 0.4f, BuyEvery = 0.6f, BuyEarly = true,
-                        Convoys = ArmourFirst, Saturation = 1f
+                        Convoys = ArmourFirst, Saturation = 1f, Ships = 0.6f
                     };
                 case PersonalityKind.Quartermaster:
                     return new Lean
@@ -223,6 +225,7 @@ namespace NOStrategicOverlay.Core
             leaned.ConvoyEarly |= lean.BuyEarly;
             leaned.ConvoyOrder = lean.Convoys ?? leaned.ConvoyOrder;
             leaned.AirWatch *= lean.AirWatch;
+            leaned.ShipCaution *= lean.Ships;
             leaned.Saturate &= !lean.WaitsForSuppression;
             if (lean.Saturation > 0f)
                 leaned.SaturationMargin = lean.Saturation;

@@ -37,6 +37,7 @@ namespace NOStrategicOverlay
         internal static ConfigEntry<bool> Reinforcements;
         internal static ConfigEntry<bool> BuyConvoys;
         internal static ConfigEntry<bool> Launchers;
+        internal static ConfigEntry<bool> Ships;
         internal static ConfigEntry<bool> CommanderTacview;
         internal static ConfigEntry<PersonalityChoice> BoscaliCommander;
         internal static ConfigEntry<PersonalityChoice> PrimevaCommander;
@@ -93,6 +94,9 @@ namespace NOStrategicOverlay
             Launchers = Config.Bind("Commander", "Launchers", true,
                 "Both sides' commanders choose what ballistic launchers and warships' missiles fire on, and hold "
                     + "fire where air defences would stop them");
+            Ships = Config.Bind("Commander", "Ships", true,
+                "Both sides' commanders move their idle warships to cover threatened places and support attacks, "
+                    + "from water within reach of their guns");
             CommanderTacview = Config.Bind("Commander", "Tacview", true,
                 "Write what the commanders intend into the game's Tacview recording, when you are the host");
             const string Leans = "'s commander, also set in the mission setup; Random draws one when the mission starts";

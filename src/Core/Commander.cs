@@ -83,7 +83,11 @@ namespace NOStrategicOverlay.Core
             air = new AirPlanner(new Random(seed ^ 0x5a5a));
             Reinforcements = new Reinforcements(this.options);
             Launchers = new LaunchControl(this.options);
+            Fleet = new Fleet(this.options);
         }
+
+        /// <summary>Where this side's idle warships are to be.</summary>
+        public Fleet Fleet { get; private set; }
 
         /// <summary>What this side's long-range missiles are spent on.</summary>
         public LaunchControl Launchers { get; private set; }
