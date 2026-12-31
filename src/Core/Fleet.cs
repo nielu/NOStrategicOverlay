@@ -88,6 +88,11 @@ namespace NOStrategicOverlay.Core
         public Func<SeaThreat, MapPoint, bool> Sight;
         /// <summary>Whether enough has been done for now, asked after each step; null if never.</summary>
         public Func<bool> Busy;
+        /// <summary>
+        /// The map reaches this far east and west, and north and south, of its middle; no way round land is
+        /// searched beyond. Null if not known.
+        /// </summary>
+        public MapPoint? HalfMap;
     }
 
     /// <summary>Where one warship is to be.</summary>
@@ -164,25 +169,26 @@ namespace NOStrategicOverlay.Core
         /// (metres).
         /// </summary>
         private const float Piece = 30000f;
-        /// <summary>Turning points tried from where one ship is.</summary>
-        private const int MaxTurns = 3000;
+        /// <summary>Turning points tried from where one ship is, in one plan: a large map's whole.</summary>
+        private const int MaxTurns = 10000;
         /// <summary>Looks remembered before they are all forgotten.</summary>
-        private const int MaxSeen = 200000;
+        private const int MaxSeen = 600000;
         /// <summary>The squares that enemies are sorted into, so that only those near a point are asked.</summary>
         private const float Square = 5000f;
         /// <summary>
-        /// The enemy has changed when one is in another square of this size, or another is known (metres).
+        /// Plans after which a way that was not found is looked for again: what barred it may be gone.
         /// </summary>
-        private const float Changed = 10000f;
+        private const int Forget = 5;
         /// <summary>A ship this near to where no way was found from is not looked from again (metres).</summary>
         private const float Moved = 3000f;
 
         private readonly PlannerOptions options;
         /// <summary>What was found where, kept as the ground does not change.</summary>
         private readonly Dictionary<Look, bool> seen = new Dictionary<Look, bool>();
-        /// <summary>By ship and target: where the ship was when no way was found.</summary>
-        private readonly Dictionary<string, MapPoint> nowhere = new Dictionary<string, MapPoint>();
-        private HashSet<long> enemies = new HashSet<long>();
+        /// <summary>By ship and target: where the ship was, and at which plan, when no way was found.</summary>
+        private readonly Dictionary<string, Tuple<MapPoint, int>> nowhere =
+            new Dictionary<string, Tuple<MapPoint, int>>();
+        private int plans;
 
         // Of the job in hand.
         private FleetPicture picture;
@@ -234,8 +240,8 @@ namespace NOStrategicOverlay.Core
         }
 
         /// <summary>
-        /// The turning points found so far from where one ship is, nearest by water first. It does not depend
-        /// on the target, so one search serves all of a plan's.
+        /// The turning points found so far from where one ship is. The way sailed to each does not depend on
+        /// the target, so one search serves all of a plan's: only the order to go on in is changed.
         /// </summary>
         private class Search
         {
@@ -244,7 +250,10 @@ namespace NOStrategicOverlay.Core
             public readonly List<int> Parent = new List<int>();
             public readonly List<bool> Settled = new List<bool>();
             public readonly Dictionary<long, int> Index = new Dictionary<long, int>();
-            public readonly SortedSet<Tuple<float, int>> Open = new SortedSet<Tuple<float, int>>();
+            /// <summary>By the way sailed and what is left to the target.</summary>
+            public SortedSet<Tuple<float, int>> Open = new SortedSet<Tuple<float, int>>();
+            public MapPoint Target;
+            public float Far;
             public int Count;
             public bool Begun;
         }
@@ -308,7 +317,7 @@ namespace NOStrategicOverlay.Core
                 .Where(s => s.Id != null && Sane.Point(s.Position) && Sane.Number(s.Power) && Sane.Number(s.Reach)
                     && s.Reach > 0f)
                 .OrderBy(s => s.Id, StringComparer.Ordinal).ToList();
-            var known = new HashSet<long>();
+            plans++;
             foreach (var threat in picture.Threats)
             {
                 if (!Sane.Point(threat.Position) || !Sane.Number(threat.Reach) || !Sane.Number(threat.Power)
@@ -316,15 +325,8 @@ namespace NOStrategicOverlay.Core
                     continue;
                 threats.Add(threat);
                 Sort(threat);
-                known.Add(Key(Cell(threat.Position.X, Changed), Cell(threat.Position.Z, Changed)) * 2
-                    + (threat.Ship ? 1 : 0));
                 if (threats.Count % 25 == 0)
                     yield return 0;
-            }
-            if (!known.SetEquals(enemies))
-            {
-                enemies = known;
-                nowhere.Clear();
             }
             var places = picture.Defend.Where(Sane.Point).ToList();
 
@@ -360,6 +362,9 @@ namespace NOStrategicOverlay.Core
                 }
             }
             stations.Sort((a, b) => string.CompareOrdinal(a.Id, b.Id));
+            // Not needed until the next plan, and large.
+            searches.Clear();
+            safe.Clear();
         }
 
         private static bool Add(List<Station> stations, Warship ship, MapPoint target, bool defending, Found found)
@@ -377,8 +382,9 @@ namespace NOStrategicOverlay.Core
         private IEnumerable<int> Find(Warship ship, MapPoint target, List<Station> taken, Found found)
         {
             var sought = ship.Id + " " + Cell(target.X, 100f) + " " + Cell(target.Z, 100f);
-            MapPoint from;
-            if (nowhere.TryGetValue(sought, out from) && Distance(from, ship.Position) < Moved)
+            Tuple<MapPoint, int> missed;
+            if (nowhere.TryGetValue(sought, out missed) && plans - missed.Item2 < Forget
+                && Distance(missed.Item1, ship.Position) < Moved)
             {
                 yield return 0;
                 yield break;
@@ -450,13 +456,13 @@ namespace NOStrategicOverlay.Core
             var way = new List<MapPoint>();
             if (goals.Count > 0)
             {
-                foreach (var step in Way(ship, goals, way))
+                foreach (var step in Way(ship, target, far, goals, way))
                     yield return step;
             }
             if (way.Count == 0)
             {
                 if (!crowded)
-                    nowhere[sought] = ship.Position;
+                    nowhere[sought] = Tuple.Create(ship.Position, plans);
                 yield return 0;
                 yield break;
             }
@@ -503,9 +509,11 @@ namespace NOStrategicOverlay.Core
 
         /// <summary>
         /// Puts into way the turning points and then one of the goals, each leg of it over water and clear of
-        /// the enemy, or nothing. The turning points are searched nearest first (Dijkstra).
+        /// the enemy, or nothing. The goals are all within far of the target, and the turning points are
+        /// searched by the way sailed and what is then left to that ring (A*).
         /// </summary>
-        private IEnumerable<int> Way(Warship ship, List<MapPoint> goals, List<MapPoint> way)
+        private IEnumerable<int> Way(
+            Warship ship, MapPoint target, float far, List<MapPoint> goals, List<MapPoint> way)
         {
             var step = options.ShipGrid;
             Search search;
@@ -513,6 +521,8 @@ namespace NOStrategicOverlay.Core
                 searches.Add(ship.Id, search = new Search());
             if (!search.Begun)
             {
+                search.Target = target;
+                search.Far = far;
                 var centreX = Cell(ship.Position.X + step / 2f, step);
                 var centreZ = Cell(ship.Position.Z + step / 2f, step);
                 for (var x = -1; x <= 1; x++)
@@ -524,6 +534,20 @@ namespace NOStrategicOverlay.Core
                     }
                 }
                 search.Begun = true;
+            }
+            else if (search.Far != far || search.Target.X != target.X || search.Target.Z != target.Z)
+            {
+                search.Target = target;
+                search.Far = far;
+                var waiting = search.Open.Select(o => o.Item2).ToList();
+                search.Open = new SortedSet<Tuple<float, int>>();
+                for (var i = 0; i < waiting.Count; i++)
+                {
+                    var node = waiting[i];
+                    search.Open.Add(Tuple.Create(search.Sailed[node] + Left(search, search.At[node]), node));
+                    if (i % 100 == 99)
+                        yield return 0;
+                }
             }
 
             // First from the turning points that an earlier target's search has been to.
@@ -579,6 +603,8 @@ namespace NOStrategicOverlay.Core
                         yield return 0;
                     }
                 }
+                if (Left(search, at) > 2f * step)
+                    continue;
                 foreach (var goal in goals.Where(g => Distance(at, g) <= 2f * step).OrderBy(g => Distance(at, g)))
                 {
                     if (Leg(ship, at, goal))
@@ -599,11 +625,20 @@ namespace NOStrategicOverlay.Core
             way.Reverse();
         }
 
+        /// <summary>No more than is left to sail from there to any goal.</summary>
+        private static float Left(Search search, MapPoint at)
+        {
+            return Math.Max(0f, Distance(at, search.Target) - search.Far);
+        }
+
         /// <summary>Lists a turning point, or a shorter way to one, if the leg to it can be sailed.</summary>
         private void Visit(Search search, Warship ship, int x, int z, int from)
         {
             var step = options.ShipGrid;
             var at = new MapPoint(x * step, z * step);
+            var half = picture.HalfMap;
+            if (half.HasValue && (Math.Abs(at.X) > half.Value.X || Math.Abs(at.Z) > half.Value.Z))
+                return;
             var origin = from < 0 ? ship.Position : search.At[from];
             var length = (from < 0 ? 0f : search.Sailed[from]) + Distance(origin, at);
             var key = Key(x, z);
@@ -613,7 +648,7 @@ namespace NOStrategicOverlay.Core
                 || !Leg(ship, origin, at))
                 return;
             if (listed)
-                search.Open.Remove(Tuple.Create(search.Sailed[node], node));
+                search.Open.Remove(Tuple.Create(search.Sailed[node] + Left(search, at), node));
             else
             {
                 node = search.At.Count;
@@ -625,7 +660,7 @@ namespace NOStrategicOverlay.Core
             }
             search.Sailed[node] = length;
             search.Parent[node] = from;
-            search.Open.Add(Tuple.Create(length, node));
+            search.Open.Add(Tuple.Create(length + Left(search, at), node));
         }
 
         /// <summary>A leg of a way, asked of the enemy once a plan for each strength of ship.</summary>

@@ -174,7 +174,8 @@ namespace NOStrategicOverlay.Core.Tests
         {
             Frigate("a", -60000f);
             picture.Attack = Coast;
-            // A wall of destroyers between the ship and every station.
+            // A wall of destroyers across the map, between the ship and every station.
+            picture.HalfMap = new MapPoint(100000f, 60000f);
             for (var z = -60000f; z <= 60000f; z += 15000f)
                 Enemy(-45000f, z, 1350f, 8000f);
             Assert.Empty(Of().Plan(picture));
@@ -430,23 +431,77 @@ namespace NOStrategicOverlay.Core.Tests
             Assert.True(first < 20000, first + " looks in the first plan");
             for (var plan = 1; plan < 30; plan++)
                 Assert.Empty(fleet.Plan(picture));
-            Assert.True(fleet.Work - work < work, (fleet.Work - work) + " more work after " + work);
+            Assert.True(fleet.Work - work < work * 29 / 4, (fleet.Work - work) + " more work after " + work);
             Assert.True(looks() - first < 100, (looks() - first) + " more looks after " + first);
         }
 
         [Fact]
-        public void NoWayIsLookedForAgainOnceTheEnemyHasChanged()
+        public void NoWayIsForgottenAfterAFewPlans_SoADestroyedBlockerIsNotRemembered()
         {
-            var looks = ShutIn();
+            Frigate("a", -40000f);
+            picture.Attack = Coast;
+            // Two of a sort, side by side: the one shuts the ship in, the other is far enough off.
+            Enemy(-30000f, 0f, 1350f, 20000f);
+            Enemy(-30000f, 500f, 2f, 1000f, false);
+            picture.Route = (id, from, to) => to.X < -500f && Math.Abs(to.Z) < 6000f && to.X > -60000f;
             var fleet = Of();
-            fleet.Plan(picture);
-            var work = fleet.Work;
-            fleet.Plan(picture);
-            var idle = fleet.Work - work;
-            Enemy(60000f, 60000f, 2f, 8000f, false);
-            work = fleet.Work;
-            fleet.Plan(picture);
-            Assert.True(fleet.Work - work > idle * 5, (fleet.Work - work) + " after " + idle);
+            Assert.Empty(fleet.Plan(picture));
+            picture.Threats.RemoveAt(0);
+            var plans = 1;
+            while (fleet.Plan(picture).Count == 0 && plans < 20)
+                plans++;
+            Assert.InRange(plans, 1, 6);
+        }
+
+        /// <summary>
+        /// A wall along x = -30000 from far in the south up to z = end, open sea all round its end.
+        /// </summary>
+        [Theory]
+        [InlineData(20000f, -65000f, 0f)]
+        [InlineData(20000f, -80000f, -40000f)]
+        [InlineData(30000f, -70000f, -20000f)]
+        [InlineData(30000f, -80000f, -40000f)]
+        public void AShipFarBehindAWallFindsTheLongWayRound(float end, float x, float z)
+        {
+            var ship = Frigate("a", x, z);
+            ship.Reach = 20000f;
+            picture.Attack = Coast;
+            picture.Route = (id, from, to) =>
+            {
+                if (to.X >= -500f)
+                    return false;
+                if ((from.X + 30000f) * (to.X + 30000f) > 0f)
+                    return true;
+                var share = (-30000f - from.X) / (to.X - from.X);
+                return from.Z + (to.Z - from.Z) * share > end;
+            };
+            var station = Of().Plan(picture).Single();
+            var at = ship.Position;
+            foreach (var point in station.Course)
+            {
+                Assert.True(picture.Route("a", at, point));
+                at = point;
+            }
+        }
+
+        [Fact]
+        public void NoWayIsSearchedBeyondTheMap()
+        {
+            Frigate("a", -40000f);
+            picture.Attack = Coast;
+            picture.HalfMap = new MapPoint(50000f, 30000f);
+            var farthest = 0f;
+            var sideways = 0f;
+            // Nothing leads anywhere near the coast.
+            picture.Route = (id, from, to) =>
+            {
+                farthest = Math.Max(farthest, Math.Abs(to.X));
+                sideways = Math.Max(sideways, Math.Abs(to.Z));
+                return to.X < -30000f;
+            };
+            Assert.Empty(Of().Plan(picture));
+            Assert.InRange(farthest, 40000f, 50000f);
+            Assert.InRange(sideways, 20000f, 30000f);
         }
 
         [Fact]

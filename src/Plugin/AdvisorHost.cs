@@ -284,10 +284,12 @@ namespace NOStrategicOverlay
         /// <summary>Ships are looked after and planned for a little every frame, the sides in turn.</summary>
         private void StepShips()
         {
-            var turn = ticking.Count == 0 ? -1 : shipTurn++ % ticking.Count;
-            for (var i = 0; i < ticking.Count; i++)
+            // Every side, not only those of this tick: with none read, ships under order are still let go.
+            var turn = sides.Count == 0 ? -1 : shipTurn++ % sides.Count;
+            var i = -1;
+            foreach (var side in sides.Values)
             {
-                var side = ticking[i];
+                i++;
                 try
                 {
                     if (!Sailing)

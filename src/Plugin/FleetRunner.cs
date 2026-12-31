@@ -199,7 +199,8 @@ namespace NOStrategicOverlay
                 Water = (id, at) => Open(hulls[id], at),
                 Route = (id, from, to) => Clear(hulls[id], from, to),
                 Sight = Sees,
-                Busy = Busy
+                Busy = Busy,
+                HalfMap = HalfMap()
             };
             ReadThreats(picture.Threats, fleet);
             foreach (var operation in plan.Operations.Concat(plan.Unmanned))
@@ -217,6 +218,15 @@ namespace NOStrategicOverlay
                 Info(counts);
             }
             job = fleet.Begin(picture);
+        }
+
+        /// <summary>The map is centred on the origin; null if its size is not told.</summary>
+        private static MapPoint? HalfMap()
+        {
+            var level = NetworkSceneSingleton<LevelInfo>.i;
+            var settings = level == null ? null : level.LoadedMapSettings;
+            return settings == null || settings.MapSize.x <= 0f || settings.MapSize.y <= 0f
+                ? (MapPoint?)null : new MapPoint(settings.MapSize.x / 2f, settings.MapSize.y / 2f);
         }
 
         /// <summary>
