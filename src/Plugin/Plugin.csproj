@@ -7,6 +7,17 @@
     <ManagedDir>$(GameDir)\NuclearOption_Data\Managed</ManagedDir>
     <BepInExDir>$(GameDir)\BepInEx\core</BepInExDir>
   </PropertyGroup>
+  <!-- The version and, in a release, the commit, as constants the plugin can name itself by. -->
+  <Target Name="WriteBuildVersion" BeforeTargets="BeforeCompile">
+    <PropertyGroup>
+      <BuildVersionFile>$(IntermediateOutputPath)BuildVersion.g.cs</BuildVersionFile>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(BuildVersionFile)" Overwrite="true" WriteOnlyWhenDifferent="true"
+      Lines="namespace NOStrategicOverlay { internal static class BuildVersion { public const string Number = &quot;$(Version)&quot;%3B public const string Commit = &quot;$(CommitSha)&quot;%3B } }" />
+    <ItemGroup>
+      <Compile Include="$(BuildVersionFile)" />
+    </ItemGroup>
+  </Target>
   <ItemGroup>
     <!-- Core is compiled into the plugin so that a single dll is deployed. -->
     <Compile Include="..\Core\**\*.cs" Exclude="..\Core\bin\**;..\Core\obj\**" LinkBase="Core" />

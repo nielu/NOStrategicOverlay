@@ -205,6 +205,20 @@ dotnet test tests/Core.Tests
 dotnet build -c Release
 ```
 
+## Releases
+
+Tests run on GitHub for every pull request. The plugin needs the game's files, so its dll is built here and
+uploaded as a release:
+
+```powershell
+.\release.ps1            # development build of the current commit, a pre-release tagged dev-<short sha>
+.\release.ps1 0.2.0      # public release, from master only
+.\release.ps1 -DryRun    # check, test and build without publishing
+```
+
+The commit must be on GitHub already, with nothing uncommitted in `src` or `tests`. It needs the GitHub CLI
+(`gh`), signed in.
+
 ## Remove
 
 Delete `BepInEx/plugins/NOStrategicOverlay.dll` and, if you like,

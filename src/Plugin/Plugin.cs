@@ -13,7 +13,8 @@ namespace NOStrategicOverlay
     public class Plugin : BaseUnityPlugin
     {
         public const string Guid = "com.noms.strategicoverlay";
-        public const string Version = "0.1.0";
+        /// <summary>Set in Plugin.csproj, or by release.ps1.</summary>
+        public const string Version = BuildVersion.Number;
 
         // Static so that the helper outlives the plugin object.
         internal static ManualLogSource Log;
@@ -194,7 +195,8 @@ namespace NOStrategicOverlay
                     helper = new GameObject("[NOStrategicOverlay]").AddComponent<OverlayHelper>();
             };
 
-            Log.LogInfo("NOStrategicOverlay " + Version + " loaded");
+            var commit = BuildVersion.Commit.Length > 0 ? " (" + BuildVersion.Commit + ")" : "";
+            Log.LogInfo("NOStrategicOverlay " + Version + commit + " loaded");
         }
     }
 }
