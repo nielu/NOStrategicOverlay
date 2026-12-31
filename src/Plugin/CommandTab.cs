@@ -6,14 +6,14 @@ using HarmonyLib;
 using NOStrategicOverlay.Core;
 using TMPro;
 using UnityEngine;
-using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 namespace NOStrategicOverlay
 {
     /// <summary>
-    /// The CMD button to the right of OBJ on the objective info panel, and its own scrolling panel there: for
-    /// each shown side its commander's personality and stance, its intent, what it is doing now and what next.
+    /// The CMD screen, on the first free button under MIS at the side of the map: for each shown side its
+    /// commander's personality and stance, its intent, what it is doing now and what next. The game shows and
+    /// hides it as it does its own screens.
     /// </summary>
     internal class CommandTab
     {
@@ -22,9 +22,9 @@ namespace NOStrategicOverlay
         private const float RetrySeconds = 10f;
 
         // Looked up once: Update runs every frame.
+        private static readonly FieldInfo ButtonsField = AccessTools.Field(typeof(VirtualMFD), "rightButtons");
+        private static readonly FieldInfo ScreensField = AccessTools.Field(typeof(VirtualMFD), "rightScreens");
         private static readonly FieldInfo MissionButtonField = Field("missionButton");
-        private static readonly FieldInfo ObjectiveButtonField = Field("objectiveButton");
-        private static readonly FieldInfo ObjectiveTextField = Field("objectiveButtonText");
         private static readonly FieldInfo MissionInfoField = Field("missionInfo");
         private static readonly FieldInfo ObjectiveInfoField = Field("objectiveInfo");
 
@@ -47,12 +47,16 @@ namespace NOStrategicOverlay
         private readonly List<Block> blocks = new List<Block>();
         private List<ShownBoard> boards = new List<ShownBoard>();
         private ObjectiveInfoList list;
+        private VirtualMFD mfd;
         private Button button;
-        private RectTransform panel;
-        private RectTransform viewport;
+        private MFDScreen screen;
+        private int slot;
+        /// <summary>What the slot's button said before it was taken.</summary>
+        private string unused;
         private RectTransform section;
         private ScrollRect scroller;
-        private bool described;
+        private bool wasOpen;
+        private bool logged;
         private float nextRefresh;
         private float retryAt;
         private int shownVersion;
@@ -65,7 +69,7 @@ namespace NOStrategicOverlay
             this.command = command;
         }
 
-        /// <summary>Call every frame. Catches its own failures: the other tabs must go on working.</summary>
+        /// <summary>Call every frame. Catches its own failures: the other screens must go on working.</summary>
         public void Update(float now)
         {
             if (now < retryAt)
@@ -76,16 +80,15 @@ namespace NOStrategicOverlay
                 if (current == null)
                     return;
                 list = current;
-                // MISSION or OBJ has been clicked, or the game has shown one of them.
-                if (Showing && (Info(MissionInfoField, "missionInfo").activeSelf
-                    || Info(ObjectiveInfoField, "objectiveInfo").activeSelf))
-                    panel.gameObject.SetActive(false);
-                if (now < nextRefresh && shownVersion == advisor.Version && shownView == link.View)
+                var open = screen != null && screen.isActive;
+                var opened = open && !wasOpen;
+                wasOpen = open;
+                if (!opened && now < nextRefresh && shownVersion == advisor.Version && shownView == link.View)
                     return;
                 nextRefresh = now + RefreshSeconds;
                 shownVersion = advisor.Version;
                 shownView = link.View;
-                Refresh();
+                Refresh(opened);
             }
             catch (Exception e)
             {
@@ -95,83 +98,23 @@ namespace NOStrategicOverlay
             }
         }
 
-        private bool Showing { get { return panel != null && panel.gameObject.activeSelf; } }
-
-        private void Refresh()
+        private void Refresh(bool opened)
         {
             boards = Plugin.ObjectiveTab.Value
                 ? command.Boards().Where(b => b.View.Brief != null).ToList() : new List<ShownBoard>();
             if (boards.Count == 0)
             {
-                if (Showing)
-                    Leave();
-                if (button != null)
-                    button.gameObject.SetActive(false);
+                Remove();
                 return;
             }
-            // Unity destroys both together with the game's panel (new mission).
-            if (button == null || panel == null)
+            // Unity destroys the screen with the game's own (new mission).
+            if (screen == null)
                 Build();
-            button.gameObject.SetActive(true);
-            if (Showing)
-                Fill();
-        }
-
-        private void Show()
-        {
-            try
-            {
-                if (boards.Count == 0 || panel == null)
-                    return;
-                var mission = Info(MissionInfoField, "missionInfo");
-                var objective = Info(ObjectiveInfoField, "objectiveInfo");
-                mission.SetActive(false);
-                panel.gameObject.SetActive(true);
-                Fill();
-                // Laid out only while active.
-                objective.SetActive(true);
-                Canvas.ForceUpdateCanvases();
-                Place((RectTransform)objective.transform);
-                objective.SetActive(false);
-            }
-            catch (Exception e)
-            {
-                Report(e);
-                Remove();
-            }
-        }
-
-        /// <summary>Back to the game's own first tab.</summary>
-        private void Leave()
-        {
-            panel.gameObject.SetActive(false);
-            list.ShowMissionInfo();
-        }
-
-        /// <summary>
-        /// Puts the view where the OBJ tab has its rows, at the same scale, and scrolls it to the top.
-        /// </summary>
-        private void Place(RectTransform objective)
-        {
-            var container = LogisticsSection.Container(list);
-            var scroll = container.GetComponentsInParent<ScrollRect>(true)
-                .FirstOrDefault(s => s.transform.IsChildOf(objective));
-            var area = scroll == null ? container
-                : scroll.viewport != null ? scroll.viewport : (RectTransform)scroll.transform;
-            var corners = new Vector3[4];
-            area.GetWorldCorners(corners);
-            var top = panel.InverseTransformPoint((corners[1] + corners[2]) * 0.5f);
-            // Without a view of its own the OBJ tab's rows may run to the bottom of the tab.
-            var bottom = scroll == null ? panel.rect.yMin : panel.InverseTransformPoint(corners[0]).y;
-            viewport.sizeDelta = new Vector2(panel.rect.width, Mathf.Max(0f, top.y - bottom));
-            viewport.localPosition = new Vector3(top.x, top.y, 0f);
-            if (scroll != null)
-                scroller.scrollSensitivity = scroll.scrollSensitivity;
-            section.anchoredPosition = Vector2.zero;
-            var scale = container.lossyScale;
-            var own = panel.lossyScale;
-            if (own.x != 0f && own.y != 0f)
-                section.localScale = new Vector3(scale.x / own.x, scale.y / own.y, 1f);
+            if (screen == null || !screen.isActive)
+                return;
+            Fill();
+            if (opened)
+                scroller.verticalNormalizedPosition = 1f;
         }
 
         private void Fill()
@@ -198,6 +141,7 @@ namespace NOStrategicOverlay
                 Set(block.Next, next, next == null ? null : BriefDisplay.Aim(next.Kind), "");
             }
             LayoutRebuilder.ForceRebuildLayoutImmediate(section);
+            LayoutRebuilder.ForceRebuildLayoutImmediate((RectTransform)section.parent);
         }
 
         /// <summary>A row of one text, hidden without one.</summary>
@@ -221,95 +165,144 @@ namespace NOStrategicOverlay
         private void Build()
         {
             Remove();
-            var mission = Read<Button>(MissionButtonField, "missionButton");
-            var objective = Read<Button>(ObjectiveButtonField, "objectiveButton");
-            var info = (RectTransform)Info(ObjectiveInfoField, "objectiveInfo").transform;
-            Describe(mission, objective, info);
+            // The MIS screen is on the same object as its list, and is set up once the game's buttons are.
+            var mis = list.GetComponent<MFDScreen>();
+            if (mis == null || mis.virtualMFD == null || mis.displayPanel == null)
+                return;
+            var buttons = (List<Button>)ButtonsField.GetValue(mis.virtualMFD);
+            var screens = (List<MFDScreen>)ScreensField.GetValue(mis.virtualMFD);
+            var free = Enumerable.Range(0, buttons.Count)
+                .Where(i => buttons[i] != null && (i >= screens.Count || screens[i] == null))
+                // The first one below MIS, else any.
+                .OrderBy(i => i > screens.IndexOf(mis) ? 0 : 1).ThenBy(i => i)
+                .Select(i => (int?)i).FirstOrDefault();
+            if (free == null)
+            {
+                Once("CMD screen: every button at the side of the map is taken");
+                return;
+            }
+
+            var label = buttons[free.Value].GetComponentInChildren<TextMeshProUGUI>(true);
+            var highlight = buttons[free.Value].transform.Find("Highlight");
+            var lit = highlight == null ? null : highlight.GetComponent<Image>();
+            if (label == null || lit == null)
+                throw new InvalidOperationException("the side button has no label or highlight");
+
+            var root = BuildScreen(mis);
             try
             {
-                BuildButton(mission, objective);
-                BuildPanel(info);
+                var panel = BuildPanel(mis, root);
+                var created = root.AddComponent<MFDScreen>();
+                created.label = label;
+                created.highlight = lit;
+                created.displayPanel = panel;
+                unused = label.text;
+                created.Setup(mis.virtualMFD, "CMD");
+                root.SetActive(true);
+                // Closed as the game closes its own: out of the way, to the right.
+                created.CloseScreen(Screen.width * Vector3.right);
+
+                while (screens.Count <= free.Value)
+                    screens.Add(null);
+                screens[free.Value] = created;
+                mfd = mis.virtualMFD;
+                slot = free.Value;
+                button = buttons[slot];
+                button.enabled = true;
+                screen = created;
             }
             catch
             {
-                Remove();
+                UnityEngine.Object.Destroy(root);
+                blocks.Clear();
                 throw;
             }
+            Once("CMD screen: side button " + (slot + 1));
         }
 
-        private void BuildButton(Button mission, Button objective)
+        /// <summary>A window like the MIS screen's. Left inactive, so that nothing copied into it starts.</summary>
+        private static GameObject BuildScreen(MFDScreen mis)
         {
-            var original = objective.transform;
-            var created = UnityEngine.Object.Instantiate(objective.gameObject, original.parent);
-            created.name = "[NOStrategicOverlay] CMD button";
-            button = created.GetComponent<Button>();
-            // The listeners set in the editor would show the OBJ tab; a new event has none.
-            foreach (var copied in created.GetComponentsInChildren<Button>(true))
-                copied.onClick = new Button.ButtonClickedEvent();
-            foreach (var trigger in created.GetComponentsInChildren<EventTrigger>(true))
-                UnityEngine.Object.DestroyImmediate(trigger);
-            button.onClick.AddListener(Show);
-
-            var text = Counterpart(Read<TMP_Text>(ObjectiveTextField, "objectiveButtonText"), original, created);
-            if (text != null)
-                text.text = "CMD";
-
-            if (original.parent.GetComponent<LayoutGroup>() != null)
-                created.transform.SetSiblingIndex(original.GetSiblingIndex() + 1);
-            else
-                created.transform.position = original.position + (original.position - mission.transform.position);
+            var like = (RectTransform)mis.transform;
+            var root = new GameObject("[NOStrategicOverlay] MFD_CMD", typeof(RectTransform));
+            root.SetActive(false);
+            root.layer = like.gameObject.layer;
+            var rect = (RectTransform)root.transform;
+            rect.SetParent(like.parent, false);
+            rect.anchorMin = like.anchorMin;
+            rect.anchorMax = like.anchorMax;
+            rect.pivot = like.pivot;
+            rect.sizeDelta = like.sizeDelta;
+            rect.localScale = like.localScale;
+            var background = like.GetComponent<Image>();
+            if (background != null)
+            {
+                var copy = root.AddComponent<Image>();
+                copy.sprite = background.sprite;
+                copy.type = background.type;
+                copy.color = background.color;
+                copy.material = background.material;
+                copy.fillCenter = background.fillCenter;
+                copy.pixelsPerUnitMultiplier = background.pixelsPerUnitMultiplier;
+            }
+            return root;
         }
 
-        /// <summary>The copy's own label: at the same place below the button as the original's.</summary>
-        private static TMP_Text Counterpart(TMP_Text text, Transform original, GameObject copy)
+        /// <summary>
+        /// A copy of the MIS screen's content with its heading and the OBJ list, emptied: the list scrolls and
+        /// is styled as the game's own.
+        /// </summary>
+        private GameObject BuildPanel(MFDScreen mis, GameObject root)
+        {
+            var original = mis.displayPanel.transform;
+            var panel = UnityEngine.Object.Instantiate(mis.displayPanel, root.transform, false);
+            var objective = Counterpart(Info(ObjectiveInfoField, "objectiveInfo").transform, original, panel);
+            var rows = Counterpart(LogisticsSection.Container(list), original, panel);
+            var mission = Counterpart(Info(MissionInfoField, "missionInfo").transform, original, panel);
+            var buttons = Counterpart(
+                LogisticsSection.Read<Button>(MissionButtonField, list, "missionButton").transform.parent,
+                original, panel);
+            UnityEngine.Object.DestroyImmediate(mission.gameObject);
+            UnityEngine.Object.DestroyImmediate(buttons.gameObject);
+            for (var i = rows.childCount - 1; i >= 0; i--)
+                UnityEngine.Object.DestroyImmediate(rows.GetChild(i).gameObject);
+            objective.gameObject.SetActive(true);
+            foreach (Transform child in panel.transform)
+            {
+                var heading = child.GetComponent<TMP_Text>();
+                if (heading != null)
+                    heading.text = "COMMAND";
+            }
+            scroller = objective.GetComponent<ScrollRect>();
+            if (scroller == null)
+                throw new InvalidOperationException("the OBJ list does not scroll");
+            BuildRows((RectTransform)rows);
+            return panel;
+        }
+
+        /// <summary>The copy's own of something under the original: at the same place below it.</summary>
+        private static Transform Counterpart(Transform of, Transform original, GameObject copy)
         {
             var path = new Stack<int>();
-            var at = text.transform;
+            var at = of;
             while (at != null && at != original)
             {
                 path.Push(at.GetSiblingIndex());
                 at = at.parent;
             }
-            if (at == null)
-                return copy.GetComponentInChildren<TMP_Text>(true);
+            // The whole panel is never one of them.
+            if (at == null || path.Count == 0)
+                throw new InvalidOperationException(of.name + " is not inside the MIS screen");
             var found = copy.transform;
             foreach (var index in path)
                 found = found.GetChild(index);
-            return found.GetComponent<TMP_Text>();
+            return found;
         }
 
-        private void BuildPanel(RectTransform info)
+        private void BuildRows(RectTransform container)
         {
-            var created = new GameObject("[NOStrategicOverlay] CMD panel", typeof(RectTransform));
-            created.layer = info.gameObject.layer;
-            panel = (RectTransform)created.transform;
-            created.SetActive(false);
-            panel.SetParent(info.parent, false);
-            panel.anchorMin = info.anchorMin;
-            panel.anchorMax = info.anchorMax;
-            panel.pivot = info.pivot;
-            panel.sizeDelta = info.sizeDelta;
-            panel.anchoredPosition3D = info.anchoredPosition3D;
-            panel.localScale = info.localScale;
-            panel.SetSiblingIndex(info.GetSiblingIndex() + 1);
-            var background = info.GetComponent<Image>();
-            if (background != null)
-            {
-                var copy = created.AddComponent<Image>();
-                copy.sprite = background.sprite;
-                copy.type = background.type;
-                copy.color = background.color;
-                copy.material = background.material;
-                // The game's is a frame only.
-                copy.fillCenter = background.fillCenter;
-                copy.pixelsPerUnitMultiplier = background.pixelsPerUnitMultiplier;
-            }
-
             var prefab = LogisticsSection.RowPrefab(list);
-            BuildViewport();
-            section = LogisticsSection.CreateSection("[NOStrategicOverlay] brief", viewport);
-            section.anchorMin = section.anchorMax = section.pivot = new Vector2(0.5f, 1f);
-            scroller.content = section;
+            section = LogisticsSection.CreateSection("[NOStrategicOverlay] brief", container);
             for (var s = 0; s < Sides; s++)
             {
                 var block = new Block
@@ -328,87 +321,49 @@ namespace NOStrategicOverlay
             }
         }
 
-        /// <summary>What does not fit in the panel is cut off and scrolled to.</summary>
-        private void BuildViewport()
-        {
-            var created = new GameObject(
-                "[NOStrategicOverlay] CMD view", typeof(RectTransform), typeof(RectMask2D), typeof(Image),
-                typeof(ScrollRect));
-            created.layer = panel.gameObject.layer;
-            viewport = (RectTransform)created.transform;
-            viewport.SetParent(panel, false);
-            viewport.pivot = new Vector2(0.5f, 1f);
-            // Unseen, but it takes the scroll wheel and drags between the rows.
-            created.GetComponent<Image>().color = Color.clear;
-            scroller = created.GetComponent<ScrollRect>();
-            scroller.viewport = viewport;
-            scroller.horizontal = false;
-            scroller.movementType = ScrollRect.MovementType.Clamped;
-            scroller.scrollSensitivity = 20f;
-        }
-
         private LogisticsSection.Row CreateRow(ObjectiveInfoList_Item prefab)
         {
             return LogisticsSection.CreateTargetRow(prefab, section, 150f, 310f, 180f);
         }
 
-        /// <summary>Takes the button and the panel away, leaving the game's own tabs as they were.</summary>
+        /// <summary>Gives the side button back and takes the screen away.</summary>
         private void Remove()
         {
             try
             {
-                if (Showing && list != null)
-                    Leave();
-                if (button != null)
-                    UnityEngine.Object.Destroy(button.gameObject);
-                if (panel != null)
-                    UnityEngine.Object.Destroy(panel.gameObject);
+                if (screen != null && button != null && mfd != null)
+                {
+                    // Closed by the game's own way, so that it forgets it as well.
+                    if (screen.isActive)
+                        mfd.PressRightButton(button);
+                    var screens = (List<MFDScreen>)ScreensField.GetValue(mfd);
+                    if (slot < screens.Count && screens[slot] == screen)
+                        screens[slot] = null;
+                    button.enabled = false;
+                    screen.label.text = unused;
+                }
+                if (screen != null)
+                    UnityEngine.Object.Destroy(screen.gameObject);
             }
             catch (Exception e)
             {
                 Report(e);
             }
+            mfd = null;
             button = null;
-            panel = null;
-            viewport = null;
+            screen = null;
             section = null;
             scroller = null;
+            wasOpen = false;
             blocks.Clear();
         }
 
-        /// <summary>The prefab cannot be seen in the code, so what was found is logged once.</summary>
-        private void Describe(Button mission, Button objective, RectTransform info)
+        private void Once(string message)
         {
-            if (described)
+            if (logged)
                 return;
-            described = true;
-            var container = LogisticsSection.Container(list);
-            Plugin.Log.LogInfo("CMD tab: buttons' parent " + Layout(objective.transform.parent)
-                + ", layout group: " + (objective.transform.parent.GetComponent<LayoutGroup>() != null)
-                + "; MISSION " + Layout(mission.transform) + Listeners(mission)
-                + "; OBJ " + Layout(objective.transform) + Listeners(objective)
-                + "; OBJ tab " + Layout(info) + " in " + Layout(info.parent)
-                + "; container " + Layout(container));
-        }
-
-        private static string Layout(Transform on)
-        {
-            var rect = on as RectTransform;
-            return on.name + " [" + string.Join(" ", on.GetComponents<Component>().Select(c => c.GetType().Name))
-                + "] at " + on.localPosition
-                + (rect == null ? "" : " size " + rect.rect.size + " anchors " + rect.anchorMin + " "
-                    + rect.anchorMax + " pivot " + rect.pivot);
-        }
-
-        private static string Listeners(Button on)
-        {
-            var calls = new List<string>();
-            for (var i = 0; i < on.onClick.GetPersistentEventCount(); i++)
-            {
-                var target = on.onClick.GetPersistentTarget(i);
-                calls.Add((target == null ? "?" : target.name) + "." + on.onClick.GetPersistentMethodName(i));
-            }
-            return ", on click " + string.Join(" ", calls.ToArray());
+            logged = true;
+            Plugin.Log.LogInfo(message);
         }
 
         private static FieldInfo Field(string name)
@@ -418,12 +373,7 @@ namespace NOStrategicOverlay
 
         private GameObject Info(FieldInfo field, string name)
         {
-            return Read<GameObject>(field, name);
-        }
-
-        private T Read<T>(FieldInfo field, string name) where T : class
-        {
-            return LogisticsSection.Read<T>(field, list, name);
+            return LogisticsSection.Read<GameObject>(field, list, name);
         }
 
         private void Report(Exception e)
