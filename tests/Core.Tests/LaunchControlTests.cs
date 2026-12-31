@@ -272,7 +272,151 @@ namespace NOStrategicOverlay.Core.Tests
             var control = Of();
             Assert.Single(control.Plan(Picture(launchers, targets, 100f)).Orders);
             Assert.Empty(control.Plan(Picture(launchers, targets, 200f)).Orders);
-            Assert.Single(control.Plan(Picture(launchers, targets, 300f)).Orders);
+            // Longer than the missile takes to get there, 90 km out.
+            Assert.Empty(control.Plan(Picture(launchers, targets, 300f)).Orders);
+            Assert.Single(control.Plan(Picture(launchers, targets, 600f)).Orders);
+        }
+
+        // The shipped warships: their point defence by what each weapon can take, and the missiles they carry.
+        private static IEnumerable<MissileDefence> PointDefence(LaunchTarget ship, params int[] soaks)
+        {
+            return soaks.Select(soak => new MissileDefence
+            {
+                Id = ship.Id, Position = ship.Position, Range = 3000f, MaxSpeed = 100000f, Low = true, Soak = soak
+            });
+        }
+
+        private static readonly int[] Frigate = { 4, 2, 2, 2, 4, 4 };
+        private static readonly int[] Corvette = { 4, 2, 2 };
+
+        /// <summary>A destroyer's AShM-300 (pK 3) or a frigate's AGM-99 (pK 2) against a ship of this toughness.</summary>
+        private static Launcher Warship(string id, int missiles, float pK, params KeyValuePair<LaunchTarget, float>[] at)
+        {
+            return new Launcher
+            {
+                Id = id, Kind = LauncherKind.Ship, Missiles = missiles, Speed = 300f, Ready = true,
+                Position = new MapPoint(0f, 0f), Needs = at.ToDictionary(t => t.Key.Id, t => t.Value / pK)
+            };
+        }
+
+        private static KeyValuePair<LaunchTarget, float> Tough(LaunchTarget target, float toughness)
+        {
+            return new KeyValuePair<LaunchTarget, float>(target, toughness);
+        }
+
+        private static LaunchTarget Ship(string id, float value = 750f)
+        {
+            return Target(id, LaunchTargetKind.Ship, 40000f, value, false);
+        }
+
+        [Theory]
+        [InlineData(PersonalityKind.Balanced)]
+        [InlineData(PersonalityKind.Cautious)]
+        [InlineData(PersonalityKind.Methodical)]
+        public void A_warships_own_point_defence_does_not_keep_it_safe(PersonalityKind kind)
+        {
+            var frigate = Ship("frigate");
+            var destroyer = Warship("d", 48, 3f, Tough(frigate, 40f));
+            var plan = Of(kind).Plan(Picture(
+                new[] { destroyer }, new[] { frigate }, 100f, PointDefence(frigate, Frigate).ToArray()));
+            // 14 to sink it and 27 for the 18 its defences can take.
+            Assert.Equal(new[] { "d>frigatex41" }, Orders(plan));
+        }
+
+        [Fact]
+        public void A_warship_short_of_missiles_fires_what_it_has()
+        {
+            var frigate = Ship("frigate");
+            var ours = Warship("f", 32, 2f, Tough(frigate, 40f));
+            var plan = Of().Plan(Picture(
+                new[] { ours }, new[] { frigate }, 100f, PointDefence(frigate, Frigate).ToArray()));
+            Assert.Equal(new[] { "f>frigatex32" }, Orders(plan));
+        }
+
+        [Fact]
+        public void What_is_left_over_from_one_ship_is_not_thrown_at_the_next()
+        {
+            var frigate = Ship("frigate");
+            var corvette = Ship("corvette", 190f);
+            // Out of reach of each other's guns.
+            corvette.Position = new MapPoint(60000f, 0f);
+            var destroyer = Warship("d", 48, 3f, Tough(frigate, 40f), Tough(corvette, 8f));
+            var plan = Of().Plan(Picture(
+                new[] { destroyer }, new[] { frigate, corvette }, 100f,
+                PointDefence(frigate, Frigate).Concat(PointDefence(corvette, Corvette)).ToArray()));
+            Assert.Equal(new[] { "d>frigatex41" }, Orders(plan));
+        }
+
+        [Fact]
+        public void No_second_warship_adds_a_salvo_while_the_first_is_still_making_its_own_ready()
+        {
+            var frigate = Ship("frigate");
+            var first = Warship("a", 48, 3f, Tough(frigate, 40f));
+            var second = Warship("b", 48, 3f, Tough(frigate, 40f));
+            var defences = PointDefence(frigate, Frigate).ToArray();
+            var control = Of();
+            second.Ready = false;
+            Assert.Equal(
+                new[] { "a>frigatex41" },
+                Orders(control.Plan(Picture(new[] { first, second }, new[] { frigate }, 100f, defences))));
+            first.Ready = false;
+            first.Preparing = true;
+            second.Ready = true;
+            // Ten seconds a missile: long past the time an order otherwise stands or a target is left.
+            foreach (var now in new[] { 170f, 285f, 500f })
+            {
+                Assert.Equal(
+                    new[] { "a>frigatex41" },
+                    Orders(control.Plan(Picture(new[] { first, second }, new[] { frigate }, now, defences))));
+            }
+            // Launched: the missiles are still on their way.
+            first.Preparing = false;
+            first.Missiles = 7;
+            Assert.Empty(control.Plan(Picture(new[] { first, second }, new[] { frigate }, 600f, defences)).Orders);
+        }
+
+        /// <summary>The orders given over some minutes, each counted once; the targets stand meanwhile.</summary>
+        private static List<string> OverTime(LaunchTarget[] targets, LauncherKind kind, float until)
+        {
+            var control = Of();
+            var launchers = new[] { Launcher("a", targets, 2, kind), Launcher("b", targets, 2, kind) };
+            var given = new List<string>();
+            for (var now = 100f; now <= until; now += 10f)
+            {
+                foreach (var order in Orders(control.Plan(Picture(launchers, targets, now))))
+                {
+                    if (!given.Contains(order))
+                        given.Add(order);
+                }
+            }
+            return given;
+        }
+
+        [Fact]
+        public void A_cluster_gets_no_further_nuclear_missile_while_the_first_is_flying()
+        {
+            var targets = Enumerable.Range(0, 6)
+                .Select(i => Target("h" + i, LaunchTargetKind.Building, 100000f + i * 150f, 5f)).ToArray();
+            // 150 km: about five minutes in the air.
+            Assert.Single(OverTime(targets, LauncherKind.Nuclear, 440f));
+        }
+
+        [Fact]
+        public void Massed_vehicles_get_no_further_missile_while_the_first_is_flying()
+        {
+            var tanks = Enumerable.Range(0, 6).Select(i => Tank("t" + i, 100000f + i * 50f)).ToArray();
+            Assert.Single(OverTime(tanks, LauncherKind.Ballistic, 440f));
+        }
+
+        [Fact]
+        public void Only_strategic_buildings_make_a_cluster_for_a_nuclear_warhead()
+        {
+            var bunker = Target("bunker", LaunchTargetKind.Building, 40000f);
+            var tower = Target("tower", LaunchTargetKind.Building, 40300f);
+            tower.Strategic = false;
+            var targets = new[] { bunker, tower };
+            Assert.Empty(
+                Of().Plan(Picture(new[] { Launcher("n", targets, 2, LauncherKind.Nuclear) }, targets)).Orders);
         }
 
         [Fact]

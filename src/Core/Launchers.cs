@@ -21,6 +21,8 @@ namespace NOStrategicOverlay.Core
         public float Speed;
         /// <summary>The game would have it look for targets now.</summary>
         public bool Ready;
+        /// <summary>It is making a salvo ready.</summary>
+        public bool Preparing;
         /// <summary>
         /// What the game would let it fire on, by target id, with the missiles the game expects each to take.
         /// </summary>
@@ -85,7 +87,8 @@ namespace NOStrategicOverlay.Core
 
     /// <summary>
     /// What a side's long-range missiles are spent on. Keep one per side and mission: an order stands while its
-    /// launchers make ready, and a target just fired on is left until the result shows.
+    /// launchers make ready, and a target just fired on, with what lies around it, is left while the missiles
+    /// are on their way.
     /// </summary>
     public class LaunchControl
     {
@@ -94,6 +97,13 @@ namespace NOStrategicOverlay.Core
         private class Given
         {
             public float At;
+            /// <summary>When a launcher of it was last seen making ready, or else when it was given.</summary>
+            public float Busy;
+            /// <summary>Seconds after that for which the target and its surroundings are left alone.</summary>
+            public float Cover;
+            /// <summary>As ordered: what is covered stays covered when the target is gone.</summary>
+            public LaunchTarget Target;
+            public LauncherKind Kind;
             public List<LaunchOrder> Orders;
         }
 
@@ -109,20 +119,23 @@ namespace NOStrategicOverlay.Core
         public LaunchPlan Plan(LaunchPicture picture)
         {
             var plan = new LaunchPlan();
-            foreach (var old in given.Where(g => picture.Now - g.Value.At >= options.LaunchRetry)
-                .Select(g => g.Key).ToList())
-                given.Remove(old);
-
             var targets = picture.Targets.GroupBy(t => t.Id).ToDictionary(g => g.Key, g => g.First());
             var launchers = picture.Launchers.GroupBy(l => l.Id).ToDictionary(g => g.Key, g => g.First());
             var left = launchers.ToDictionary(l => l.Key, l => l.Value.Missiles);
             // Where an order is, so that a group of vehicles or buildings gets one.
             var taken = new List<KeyValuePair<LauncherKind, LaunchTarget>>();
+            var preparing = Preparing(picture, launchers);
+
+            foreach (var old in given.Where(g => !preparing.Contains(g.Key) && picture.Now - g.Value.Busy >= g.Value.Cover)
+                .Select(g => g.Key).ToList())
+                given.Remove(old);
 
             foreach (var entry in given.OrderBy(g => g.Key, StringComparer.Ordinal))
             {
+                taken.Add(new KeyValuePair<LauncherKind, LaunchTarget>(entry.Value.Kind, entry.Value.Target));
                 LaunchTarget target;
-                if (picture.Now - entry.Value.At >= options.LaunchHold || !targets.TryGetValue(entry.Key, out target))
+                if ((picture.Now - entry.Value.At >= options.LaunchHold && !preparing.Contains(entry.Key))
+                    || !targets.TryGetValue(entry.Key, out target))
                     continue;
                 foreach (var order in entry.Value.Orders)
                 {
@@ -132,7 +145,6 @@ namespace NOStrategicOverlay.Core
                         continue;
                     plan.Orders.Add(order);
                     left[order.Launcher] -= order.Missiles;
-                    taken.Add(new KeyValuePair<LauncherKind, LaunchTarget>(launcher.Kind, target));
                 }
             }
 
@@ -160,11 +172,19 @@ namespace NOStrategicOverlay.Core
                     var orders = Salvo(picture, kind, target, able, left);
                     if (orders == null)
                     {
-                        defended.Add(target.Id);
+                        // A ship is never left for its defences, only for want of missiles.
+                        if (target.Kind != LaunchTargetKind.Ship)
+                            defended.Add(target.Id);
                         continue;
                     }
                     plan.Orders.AddRange(orders);
-                    given[target.Id] = new Given { At = picture.Now, Orders = orders };
+                    given[target.Id] = new Given
+                    {
+                        At = picture.Now, Busy = picture.Now, Target = target, Kind = kind, Orders = orders,
+                        Cover = Math.Max(
+                            options.LaunchRetry,
+                            options.LaunchHold + orders.Max(o => FlightSeconds(launchers[o.Launcher], target)))
+                    };
                     taken.Add(new KeyValuePair<LauncherKind, LaunchTarget>(kind, target));
                     fired.Add(target.Id);
                     break;
@@ -176,13 +196,37 @@ namespace NOStrategicOverlay.Core
         }
 
         /// <summary>
+        /// The targets of orders a launcher is still making ready: the latest order it is in. Their cover
+        /// starts again, as the missiles have yet to leave.
+        /// </summary>
+        private HashSet<string> Preparing(LaunchPicture picture, Dictionary<string, Launcher> launchers)
+        {
+            var found = new HashSet<string>();
+            foreach (var launcher in launchers.Values.Where(l => l.Preparing))
+            {
+                var its = given.Where(g => g.Value.Orders.Any(o => o.Launcher == launcher.Id)).ToList();
+                if (its.Count == 0)
+                    continue;
+                var latest = its.Max(g => g.Value.At);
+                foreach (var entry in its.Where(g => g.Value.At == latest))
+                {
+                    entry.Value.Busy = picture.Now;
+                    found.Add(entry.Key);
+                }
+            }
+            return found;
+        }
+
+        /// <summary>
         /// The orders that will get through to the target, taken from the missiles left; null if its defences
-        /// cannot be saturated, or are not to be.
+        /// cannot be saturated, or are not to be. A ship's defences never keep it safe: it gets a salvo sized
+        /// to them, or all there is if that is less.
         /// </summary>
         private List<LaunchOrder> Salvo(
             LaunchPicture picture, LauncherKind kind, LaunchTarget target, List<Launcher> able,
             Dictionary<string, int> left)
         {
+            var ship = target.Kind == LaunchTargetKind.Ship;
             var soak = 0;
             var need = 0f;
             foreach (var launcher in able)
@@ -195,14 +239,20 @@ namespace NOStrategicOverlay.Core
                     && (kind != LauncherKind.Ship || defence.Low))
                     soak += defence.Soak;
             }
-            if (soak > 0 && !options.Saturate)
+            if (soak > 0 && !options.Saturate && !ship)
                 return null;
             var wanted = Math.Max(1, (int)Math.Ceiling(need))
                 + (soak > 0 ? (int)Math.Ceiling(soak * options.SaturationMargin) : 0);
             // The game lets no second launcher put a nuclear warhead on a target another is about to.
             var firing = kind == LauncherKind.Nuclear ? able.Where(l => left[l.Id] >= wanted).Take(1).ToList() : able;
-            if (firing.Sum(l => left[l.Id]) < wanted)
-                return null;
+            var there = firing.Sum(l => left[l.Id]);
+            if (there < wanted)
+            {
+                // What other targets have left over is not a salvo.
+                if (!ship || firing.Any(l => left[l.Id] < l.Missiles))
+                    return null;
+                wanted = there;
+            }
 
             var orders = new List<LaunchOrder>();
             foreach (var launcher in firing)
@@ -215,6 +265,17 @@ namespace NOStrategicOverlay.Core
                 wanted -= missiles;
             }
             return orders;
+        }
+
+        /// <summary>
+        /// Seconds a missile may be in the air. The game lofts ballistic missiles steeply whatever the range, so
+        /// they take up to twice their speed over gravity, and longer the farther they go.
+        /// </summary>
+        private static float FlightSeconds(Launcher launcher, LaunchTarget target)
+        {
+            var speed = Math.Max(launcher.Speed, 100f);
+            var across = Situation.Distance(launcher.Position, target.Position) / speed;
+            return launcher.Kind == LauncherKind.Ship ? across : 2f * speed / Gravity + across;
         }
 
         /// <summary>A ballistic missile falls about as fast as it takes to throw it that far.</summary>
@@ -233,7 +294,7 @@ namespace NOStrategicOverlay.Core
             {
                 return target.Building && target.Strategic
                     && (target.Kind == LaunchTargetKind.Factory
-                        || picture.Targets.Count(t => t.Building
+                        || picture.Targets.Count(t => t.Building && t.Strategic
                             && Situation.Distance(t.Position, target.Position) <= options.LaunchClusterRadius)
                         >= options.NukeBuildings);
             }

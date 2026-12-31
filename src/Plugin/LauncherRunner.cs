@@ -18,8 +18,11 @@ namespace NOStrategicOverlay
         private const string Tag = "[launch] ";
         /// <summary>Fire controls ask seconds apart at least; one picture serves those in between.</summary>
         private const float PlanSeconds = 5f;
-        /// <summary>How near a launcher without a radar of its own must have one (metres).</summary>
-        private const float RadarReach = 500f;
+        /// <summary>
+        /// How far from a launcher without a radar of its own one may be (metres): the game links it to fire
+        /// control within 300, which takes a radar within 300.
+        /// </summary>
+        private const float RadarReach = 600f;
         /// <summary>Product of the weapon's and the unit's anti-missile ratings from which it is a defence.</summary>
         private const float Defends = 0.1f;
 
@@ -162,7 +165,8 @@ namespace NOStrategicOverlay
                             continue;
                         var info = stations[0].WeaponInfo;
                         var missiles = stations.Sum(s => s.Ammo);
-                        var ready = missiles > 0 && !LauncherPatch.PlanningSalvo(control);
+                        var preparing = LauncherPatch.PlanningSalvo(control);
+                        var ready = missiles > 0 && !preparing;
                         if (strategic)
                         {
                             // The game's own conditions for a strategic launcher to look for targets.
@@ -178,7 +182,8 @@ namespace NOStrategicOverlay
                             Position = ToPoint(unit.GlobalPosition()),
                             Missiles = missiles,
                             Speed = info.GetMaxSpeed(),
-                            Ready = ready
+                            Ready = ready,
+                            Preparing = preparing
                         };
                         ReadNeeds(hq, control, unit, stations[0], launcher, list);
                         picture.Launchers.Add(launcher);
@@ -376,8 +381,14 @@ namespace NOStrategicOverlay
         {
             foreach (var unit in UnitRegistry.allUnits)
             {
-                if (unit != null && !unit.disabled && unit.NetworkHQ == hq && (unit is GroundVehicle || unit is Ship))
+                if (unit != null && !unit.disabled && unit.NetworkHQ == hq
+                    && (unit is GroundVehicle || unit is Ship || unit is Building))
                     picture.Friends.Add(ToPoint(unit.GlobalPosition()));
+            }
+            foreach (var airbase in FactionRegistry.airbaseLookup.Values)
+            {
+                if (airbase != null && airbase.CurrentHQ == hq && airbase.center != null)
+                    picture.Friends.Add(ToPoint(airbase.center.GlobalPosition()));
             }
             foreach (var player in hq.GetPlayers(false))
             {

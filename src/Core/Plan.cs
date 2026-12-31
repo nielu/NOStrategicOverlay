@@ -304,7 +304,7 @@ namespace NOStrategicOverlay.Core
         public float SaturationMargin = 1.5f;
         /// <summary>Seconds an order to fire stands, for every launcher of it to make ready.</summary>
         public float LaunchHold = 60f;
-        /// <summary>Seconds before a target is fired on again.</summary>
+        /// <summary>Seconds, at least, before a target is fired on again.</summary>
         public float LaunchRetry = 180f;
         /// <summary>Known vehicles this close (metres) that are worth a missile.</summary>
         public int LaunchMass = 4;
