@@ -70,7 +70,11 @@ namespace NOStrategicOverlay.Core.Tests
             world.Contacts.RemoveAll(c => some.Contains(c) || more.Contains(c));
             var cooling = world.Tick(135f);
             Assert.Null(cooling.MainAttack);
-            Assert.Contains("given up", cooling.Decisions.Single(d => d.Kind == OperationKind.Capture).Reason);
+            var decision = cooling.Decisions.Single(d => d.Kind == OperationKind.Capture);
+            Assert.Contains("given up", decision.Reason);
+            // While it cools down it is not scored, so it is not what comes next either.
+            Assert.Equal(0f, decision.Score.Total);
+            Assert.Null(CommanderBrief.From(cooling, (id, at) => id).Next);
 
             Assert.NotNull(world.Tick(90f + world.Options.Cooldown + 1f).MainAttack);
         }

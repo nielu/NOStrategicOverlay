@@ -248,12 +248,14 @@ namespace NOStrategicOverlay
         /// <summary>The heading of a gauge, wrapping to a new row of gauges first if it does not fit.</summary>
         private void Gauge(Panel panel, string heading, float needed, ref float x, ref float top, float width)
         {
-            if (x > Left && x + needed > width - Left)
+            var headingWidth = metrics.Width(heading, 9f, false);
+            // As in GaugeWidths, which the card's width comes from.
+            if (x > Left && x + Mathf.Max(needed, headingWidth) > width - Left)
             {
                 x = Left;
                 top += 33f;
             }
-            panel.Text(heading, x, top, metrics.Width(heading, 9f, false), 11f, 9f, Palette.Muted, false);
+            panel.Text(heading, x, top, headingWidth, 11f, 9f, Palette.Muted, false);
         }
 
         private static void Bar(Panel panel, float x, float y, float width, Color rest, float standing,

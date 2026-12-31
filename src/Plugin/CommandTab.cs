@@ -12,8 +12,8 @@ using UnityEngine.UI;
 namespace NOStrategicOverlay
 {
     /// <summary>
-    /// The CMD button below OBJ on the objective info panel, and its own panel there: for each shown side its
-    /// commander's personality and stance, its intent, what it is doing now and what next.
+    /// The CMD button to the right of OBJ on the objective info panel, and its own scrolling panel there: for
+    /// each shown side its commander's personality and stance, its intent, what it is doing now and what next.
     /// </summary>
     internal class CommandTab
     {
@@ -49,7 +49,9 @@ namespace NOStrategicOverlay
         private ObjectiveInfoList list;
         private Button button;
         private RectTransform panel;
+        private RectTransform viewport;
         private RectTransform section;
+        private ScrollRect scroller;
         private bool described;
         private float nextRefresh;
         private float retryAt;
@@ -146,7 +148,9 @@ namespace NOStrategicOverlay
             list.ShowMissionInfo();
         }
 
-        /// <summary>Puts the column where the OBJ tab has its rows, at the same scale.</summary>
+        /// <summary>
+        /// Puts the view where the OBJ tab has its rows, at the same scale, and scrolls it to the top.
+        /// </summary>
         private void Place(RectTransform objective)
         {
             var container = LogisticsSection.Container(list);
@@ -156,7 +160,14 @@ namespace NOStrategicOverlay
                 : scroll.viewport != null ? scroll.viewport : (RectTransform)scroll.transform;
             var corners = new Vector3[4];
             area.GetWorldCorners(corners);
-            section.position = (corners[1] + corners[2]) * 0.5f;
+            var top = panel.InverseTransformPoint((corners[1] + corners[2]) * 0.5f);
+            // Without a view of its own the OBJ tab's rows may run to the bottom of the tab.
+            var bottom = scroll == null ? panel.rect.yMin : panel.InverseTransformPoint(corners[0]).y;
+            viewport.sizeDelta = new Vector2(panel.rect.width, Mathf.Max(0f, top.y - bottom));
+            viewport.localPosition = new Vector3(top.x, top.y, 0f);
+            if (scroll != null)
+                scroller.scrollSensitivity = scroll.scrollSensitivity;
+            section.anchoredPosition = Vector2.zero;
             var scale = container.lossyScale;
             var own = panel.lossyScale;
             if (own.x != 0f && own.y != 0f)
@@ -289,11 +300,16 @@ namespace NOStrategicOverlay
                 copy.type = background.type;
                 copy.color = background.color;
                 copy.material = background.material;
+                // The game's is a frame only.
+                copy.fillCenter = background.fillCenter;
+                copy.pixelsPerUnitMultiplier = background.pixelsPerUnitMultiplier;
             }
 
             var prefab = LogisticsSection.RowPrefab(list);
-            section = LogisticsSection.CreateSection("[NOStrategicOverlay] brief", panel);
+            BuildViewport();
+            section = LogisticsSection.CreateSection("[NOStrategicOverlay] brief", viewport);
             section.anchorMin = section.anchorMax = section.pivot = new Vector2(0.5f, 1f);
+            scroller.content = section;
             for (var s = 0; s < Sides; s++)
             {
                 var block = new Block
@@ -310,6 +326,25 @@ namespace NOStrategicOverlay
                 block.Next = CreateRow(prefab);
                 blocks.Add(block);
             }
+        }
+
+        /// <summary>What does not fit in the panel is cut off and scrolled to.</summary>
+        private void BuildViewport()
+        {
+            var created = new GameObject(
+                "[NOStrategicOverlay] CMD view", typeof(RectTransform), typeof(RectMask2D), typeof(Image),
+                typeof(ScrollRect));
+            created.layer = panel.gameObject.layer;
+            viewport = (RectTransform)created.transform;
+            viewport.SetParent(panel, false);
+            viewport.pivot = new Vector2(0.5f, 1f);
+            // Unseen, but it takes the scroll wheel and drags between the rows.
+            created.GetComponent<Image>().color = Color.clear;
+            scroller = created.GetComponent<ScrollRect>();
+            scroller.viewport = viewport;
+            scroller.horizontal = false;
+            scroller.movementType = ScrollRect.MovementType.Clamped;
+            scroller.scrollSensitivity = 20f;
         }
 
         private LogisticsSection.Row CreateRow(ObjectiveInfoList_Item prefab)
@@ -335,7 +370,9 @@ namespace NOStrategicOverlay
             }
             button = null;
             panel = null;
+            viewport = null;
             section = null;
+            scroller = null;
             blocks.Clear();
         }
 

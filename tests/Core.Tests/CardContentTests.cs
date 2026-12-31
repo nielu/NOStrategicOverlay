@@ -140,9 +140,11 @@ namespace NOStrategicOverlay.Core.Tests
         }
 
         [Fact]
-        public void A_row_that_would_be_too_long_wraps_at_the_longest_allowed()
+        public void A_row_that_wraps_is_as_wide_as_its_widest_line()
         {
-            Assert.Equal(372f, CardLayout.Row(new[] { 200f, 200f }, 12f, 372f));
+            Assert.Equal(200f, CardLayout.Row(new[] { 200f, 200f }, 12f, 372f));
+            Assert.Equal(262f, CardLayout.Row(new[] { 100f, 100f, 200f, 50f }, 12f, 372f));
+            Assert.Equal(372f, CardLayout.Row(new[] { 180f, 180f, 10f }, 12f, 372f));
         }
 
         [Fact]
@@ -158,6 +160,8 @@ namespace NOStrategicOverlay.Core.Tests
         }
 
         [Theory]
+        [InlineData(0, "0:00")]
+        [InlineData(94, "1:34")]
         [InlineData(1425, "23:45")]
         [InlineData(-3, "0:00")]
         public void Time_is_minutes_and_seconds(int seconds, string expected)

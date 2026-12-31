@@ -44,7 +44,7 @@ personality, and `F11` repeats it.
 
 ### CMD tab
 
-On the map screen, below the `OBJ` tab, `CMD` shows your side's commander:
+On the map screen, to the right of the `OBJ` tab, `CMD` shows your side's commander:
 
 - **Personality and stance.**
 - **INTENT:** the target of the main attack and its steps, the current one in brackets. While the commander is

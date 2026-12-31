@@ -60,17 +60,21 @@ namespace NOStrategicOverlay.Core
     public static class CardLayout
     {
         /// <summary>
-        /// Items side by side with gaps, wrapping at the longest allowed; never narrower than the widest item.
+        /// The widest line of items side by side with gaps, starting a new one with each item that would pass
+        /// the longest allowed; never narrower than the widest item.
         /// </summary>
         public static float Row(IEnumerable<float> items, float gap, float longest)
         {
-            var widths = items.ToList();
-            if (widths.Count == 0)
-                return 0f;
-            var all = widths.Sum() + gap * (widths.Count - 1);
-            var widest = widths.Max();
-            var row = all < longest ? all : longest;
-            return row > widest ? row : widest;
+            var widest = 0f;
+            var line = 0f;
+            foreach (var item in items)
+            {
+                var longer = line > 0f ? line + gap + item : item;
+                line = line > 0f && longer > longest ? item : longer;
+                if (line > widest)
+                    widest = line;
+            }
+            return widest;
         }
     }
 
