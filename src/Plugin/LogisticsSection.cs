@@ -271,7 +271,7 @@ namespace NOStrategicOverlay
             return string.Join(" ", on.GetComponents<Component>().Select(c => c.GetType().Name));
         }
 
-        private static T Read<T>(FieldInfo field, object owner, string name) where T : class
+        internal static T Read<T>(FieldInfo field, object owner, string name) where T : class
         {
             var value = field == null ? null : field.GetValue(owner) as T;
             // Unity's destroyed and unset references only compare equal to null as UnityEngine.Object.

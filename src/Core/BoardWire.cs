@@ -1,20 +1,23 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text;
 
 namespace NOStrategicOverlay.Core
 {
     /// <summary>
-    /// The board as text, one page to a reply. A page is "nso3|revision|page|pages|stance|tasks" and then a
-    /// line for each task, ending in '|'. The other replies are "nso3|revision|=" (unchanged),
-    /// "nso3|revision|new" (the pages asked for are gone), "nso3|revision|ok", "nso3|!|code" and
-    /// "nso3|revision|paid" with a line for each of the sender's payments, which comes before the board.
+    /// The board as text, one page to a reply. A page is "nso4|revision|page|pages|stance|lines" and then its
+    /// lines, each ending in '|': first the commander's brief, if there is one ("B|personality|steps|", then
+    /// "I" the intent, "N" each thing under way and "X" the next), then a line for each task. The other
+    /// replies are "nso4|revision|=" (unchanged),
+    /// "nso4|revision|new" (the pages asked for are gone), "nso4|revision|ok", "nso4|!|code" and
+    /// "nso4|revision|paid" with a line for each of the sender's payments, which comes before the board.
     /// The number after "nso" is the version.
     /// </summary>
     internal static class BoardWire
     {
-        public const int Version = 3;
+        public const int Version = 4;
         public const string Prefix = "nso";
         /// <summary>A reply is under this many UTF-8 bytes.</summary>
         private const int PageBytes = 1200;
@@ -24,6 +27,8 @@ namespace NOStrategicOverlay.Core
         private const int IdBytes = 128;
         private const int Fields = 16;
         private const int PaidFields = 8;
+        private const int BriefFields = 9;
+        private const int BriefHeadFields = 3;
         /// <summary>No honest reply or board comes near these.</summary>
         private const int LongestReply = 4000;
         private const int MostPages = 64;
@@ -93,9 +98,8 @@ namespace NOStrategicOverlay.Core
         {
             var pages = new List<List<string>> { new List<string>() };
             var bytes = HeaderBytes;
-            foreach (var task in view.Tasks)
+            foreach (var line in BriefLines(view.Brief).Concat(view.Tasks.Select(Line)))
             {
-                var line = Line(task);
                 var length = Encoding.UTF8.GetByteCount(line) + 1;
                 if (bytes + length >= PageBytes && pages[pages.Count - 1].Count > 0)
                 {
@@ -130,6 +134,63 @@ namespace NOStrategicOverlay.Core
             }) + "|";
         }
 
+        private static IEnumerable<string> BriefLines(CommanderBrief brief)
+        {
+            if (brief == null)
+                yield break;
+            yield return "B|" + Text((int)brief.Personality) + "|"
+                + string.Join(",", brief.Steps.Select(p => Text((int)p)).ToArray()) + "|";
+            if (brief.Intent != null)
+                yield return Line("I", brief.Intent);
+            foreach (var line in brief.Now)
+                yield return Line("N", line);
+            if (brief.Next != null)
+                yield return Line("X", brief.Next);
+        }
+
+        private static string Line(string tag, BriefLine line)
+        {
+            return string.Join("|", new[]
+            {
+                tag, Text((int)line.Kind), Text((int)line.Phase), Text(line.Assigned), Text(line.Needed),
+                Metres(line.Position.X), Metres(line.Position.Z), Escape(Cut(line.Name, NameBytes)),
+                Escape(Cut(line.TargetId, IdBytes))
+            }) + "|";
+        }
+
+        /// <summary>One line of a brief as read back: the head of it, or one of its lines.</summary>
+        internal class BriefPart
+        {
+            public CommanderBrief Head;
+            public string Tag;
+            public BriefLine Line;
+
+            /// <summary>False if it does not fit what has been read before it.</summary>
+            public bool AddTo(BoardView view)
+            {
+                var brief = view.Brief;
+                if (Head != null)
+                {
+                    view.Brief = Head;
+                    return brief == null;
+                }
+                if (brief == null)
+                    return false;
+                if (Tag == "N")
+                {
+                    brief.Now.Add(Line);
+                    return brief.Now.Count <= CommanderBrief.MaxNow;
+                }
+                if ((Tag == "I" ? brief.Intent : brief.Next) != null)
+                    return false;
+                if (Tag == "I")
+                    brief.Intent = Line;
+                else
+                    brief.Next = Line;
+                return true;
+            }
+        }
+
         /// <summary>One page as read back.</summary>
         internal class Page
         {
@@ -137,6 +198,7 @@ namespace NOStrategicOverlay.Core
             public int Number;
             public int Count;
             public Stance Stance;
+            public List<BriefPart> Brief = new List<BriefPart>();
             public List<TaskView> Tasks = new List<TaskView>();
         }
 
@@ -149,20 +211,66 @@ namespace NOStrategicOverlay.Core
             var lines = reply.Split('\n');
             var head = lines[0].Split('|');
             var read = new Page();
-            int tasks;
+            int count;
             if (head.Length != 6 || head[0] != Prefix + Version || !Number(head[1], out read.Revision)
                 || !Number(head[2], out read.Number) || !Number(head[3], out read.Count)
-                || !Named(head[4], out read.Stance) || !Number(head[5], out tasks) || read.Count < 1
-                || read.Count > MostPages || read.Number >= read.Count || tasks != lines.Length - 1)
+                || !Named(head[4], out read.Stance) || !Number(head[5], out count) || read.Count < 1
+                || read.Count > MostPages || read.Number >= read.Count || count != lines.Length - 1)
                 return false;
             for (var i = 1; i < lines.Length; i++)
             {
+                // A task's line begins with its id, a brief's with a letter.
+                if (lines[i].Length > 0 && char.IsLetter(lines[i][0]))
+                {
+                    BriefPart part;
+                    if (!TryRead(lines[i], out part))
+                        return false;
+                    read.Brief.Add(part);
+                    continue;
+                }
                 TaskView task;
                 if (!TryRead(lines[i], out task))
                     return false;
                 read.Tasks.Add(task);
             }
             page = read;
+            return true;
+        }
+
+        private static bool TryRead(string text, out BriefPart part)
+        {
+            part = null;
+            var f = text.Split('|');
+            if (f[f.Length - 1].Length > 0)
+                return false;
+            if (f[0] == "B")
+            {
+                var head = new CommanderBrief();
+                if (f.Length != BriefHeadFields + 1 || !Named(f[1], out head.Personality))
+                    return false;
+                var steps = f[2].Length == 0 ? new string[0] : f[2].Split(',');
+                if (steps.Length > CommanderBrief.MaxSteps)
+                    return false;
+                foreach (var step in steps)
+                {
+                    Phase phase;
+                    if (!Named(step, out phase))
+                        return false;
+                    head.Steps.Add(phase);
+                }
+                part = new BriefPart { Head = head };
+                return true;
+            }
+            var line = new BriefLine();
+            float x, z;
+            if ((f[0] != "I" && f[0] != "N" && f[0] != "X") || f.Length != BriefFields + 1
+                || !Named(f[1], out line.Kind) || !Named(f[2], out line.Phase) || !Number(f[3], out line.Assigned)
+                || !Number(f[4], out line.Needed) || !Finite(f[5], out x) || !Finite(f[6], out z))
+                return false;
+            line.Position = new MapPoint(x, z);
+            line.Name = Unescape(f[7]);
+            line.TargetId = Unescape(f[8]);
+            part = new BriefPart { Tag = f[0], Line = line };
             return true;
         }
 
@@ -446,6 +554,8 @@ namespace NOStrategicOverlay.Core
                 || (pending != null && page.Revision != pending.Revision))
                 return PollResult.Invalid;
             pending = pending ?? new BoardView { Revision = page.Revision, Stance = page.Stance };
+            if (!page.Brief.All(part => part.AddTo(pending)))
+                return PollResult.Invalid;
             pending.Tasks.AddRange(page.Tasks);
             nextPage++;
             if (nextPage < page.Count)

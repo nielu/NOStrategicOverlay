@@ -3,6 +3,7 @@ using System.Globalization;
 
 namespace NOStrategicOverlay.Core
 {
+    // The numbers of OperationKind and Phase are on the wire.
     public enum OperationKind { Capture, Defend, Strike, SuppressAirDefence, Recon, Interdict, Rearm, Repair, Cap, Sead, Nuke }
 
     public enum Phase { Recon, Suppress, Prepare, Gather, Strike, Take, Move, Hold, Supply }
@@ -95,6 +96,7 @@ namespace NOStrategicOverlay.Core
     {
         public float Time;
         public Stance Stance;
+        public PersonalityKind Personality;
         public float Balance;
         /// <summary>Defences first, then the one main attack, recon, and support.</summary>
         public List<Operation> Operations = new List<Operation>();

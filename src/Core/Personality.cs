@@ -2,6 +2,7 @@ using System;
 
 namespace NOStrategicOverlay.Core
 {
+    // The numbers are on the wire.
     public enum PersonalityKind { Balanced, Aggressive, Cautious, AirFocused }
 
     /// <summary>What the settings ask for.</summary>

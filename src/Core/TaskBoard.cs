@@ -132,6 +132,8 @@ namespace NOStrategicOverlay.Core
     {
         public int Revision;
         public Stance Stance;
+        /// <summary>Null until there is a plan.</summary>
+        public CommanderBrief Brief;
         public List<TaskView> Tasks = new List<TaskView>();
     }
 
@@ -154,6 +156,7 @@ namespace NOStrategicOverlay.Core
         private readonly HashSet<string> blocked = new HashSet<string>(StringComparer.Ordinal);
         private int nextId = 1;
         private string signature;
+        private CommanderBrief brief;
         /// <summary>The pages of each player's last request, so that all of them show one board.</summary>
         internal readonly Dictionary<string, List<string>> Snapshots =
             new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -176,11 +179,13 @@ namespace NOStrategicOverlay.Core
         /// Call every tick with the latest plan; the same plan again does no harm. Returns what was closed.
         /// </summary>
         /// <param name="judge">What the game state says of a task, or null.</param>
+        /// <param name="briefed">The plan the brief is told from, if not the one the tasks are made from.</param>
         public List<TaskResult> Update(
             Plan plan, float now, int players, Func<string, MapPoint, string> name,
-            Func<BoardTask, TaskVerdict> judge)
+            Func<BoardTask, TaskVerdict> judge, Plan briefed = null)
         {
             Stance = plan.Stance;
+            brief = CommanderBrief.From(briefed ?? plan, name);
             closed.RemoveAll(t => now - t.ClosedAt >= options.LingerSeconds);
 
             var planned = new HashSet<string>(StringComparer.Ordinal);
@@ -447,7 +452,7 @@ namespace NOStrategicOverlay.Core
         /// <summary>The listed tasks, most important first, then those just closed.</summary>
         public BoardView View(string player)
         {
-            var view = new BoardView { Revision = Revision, Stance = Stance };
+            var view = new BoardView { Revision = Revision, Stance = Stance, Brief = brief };
             foreach (var task in Shown())
             {
                 view.Tasks.Add(new TaskView
@@ -626,7 +631,7 @@ namespace NOStrategicOverlay.Core
         /// <summary>A new revision whenever what anyone is shown has changed.</summary>
         private void Touch()
         {
-            var parts = new List<string> { Stance.ToString() };
+            var parts = new List<string> { Stance.ToString(), brief == null ? "" : brief.Signature() };
             foreach (var task in Shown())
             {
                 parts.Add(string.Join("\u001f", new object[]

@@ -42,6 +42,18 @@ personality, and `F11` repeats it.
 - **Claiming** is optional. It tells others the task is covered. A claim lapses after 10 minutes if you do nothing.
 - **Everyone needs the mod** to see and claim tasks. Players without it can still join.
 
+### CMD tab
+
+On the map screen, below the `OBJ` tab, `CMD` shows your side's commander:
+
+- **Personality and stance.**
+- **INTENT:** the target of the main attack and its steps, the current one in brackets. While the commander is
+  clearing air defences out of the way, this is the target behind them.
+- **NOW:** the main attack, defences and recon, with their step and vehicles (assigned / needed).
+- **NEXT:** the attack it has in mind after this.
+
+Click a target row to centre the map on it. In multiplayer everyone needs the same version of the mod's DLL.
+
 ### Rewards
 
 When a task is done you get XP and money, with a popup. The reward is shared by how much each player

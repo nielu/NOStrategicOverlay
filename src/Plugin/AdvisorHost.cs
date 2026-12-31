@@ -778,7 +778,7 @@ namespace NOStrategicOverlay
             }
             // Names go without a grid reference: each player's own map adds it.
             Settle(side, side.Board.Update(
-                shown, now, side.Hq.factionPlayers.Count, (id, at) => NameOf(id, null), judge));
+                shown, now, side.Hq.factionPlayers.Count, (id, at) => NameOf(id, null), judge, plan));
         }
 
         private void Write(ManualLogSource log, Side side)

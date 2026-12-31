@@ -18,6 +18,7 @@ namespace NOStrategicOverlay
         private readonly RewardPopup popup = new RewardPopup();
         private AdvisorHost advisor;
         private CommandSection command;
+        private CommandTab commandTab;
         private BoardLink link;
         /// <summary>Static so that the popup patch can read it.</summary>
         internal static LabelMode Mode { get; private set; }
@@ -27,6 +28,7 @@ namespace NOStrategicOverlay
             advisor = new AdvisorHost(popup);
             link = new BoardLink(popup);
             command = new CommandSection(advisor, link);
+            commandTab = new CommandTab(advisor, link, command);
             DontDestroyOnLoad(gameObject);
         }
 
@@ -81,6 +83,8 @@ namespace NOStrategicOverlay
             {
                 Report(e);
             }
+            // Catches its own failures.
+            commandTab.Update(Time.unscaledTime);
         }
 
         private void OnDestroy()

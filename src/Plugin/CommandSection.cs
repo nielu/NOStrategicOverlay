@@ -82,7 +82,7 @@ namespace NOStrategicOverlay
         }
 
         /// <summary>Only one of the two sources has anything: a client runs no commander.</summary>
-        private List<ShownBoard> Boards()
+        internal List<ShownBoard> Boards()
         {
             var boards = advisor.Boards();
             if (link.View != null)
