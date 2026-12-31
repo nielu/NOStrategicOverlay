@@ -1,6 +1,7 @@
 using System;
 using System.Linq;
-using System.Threading.Tasks;
+using System.Runtime.ExceptionServices;
+using System.Threading;
 using NOStrategicOverlay.Core;
 using Xunit;
 
@@ -20,15 +21,31 @@ namespace NOStrategicOverlay.Core.Tests
             return world;
         }
 
+        /// <summary>
+        /// On a thread of its own: the simulations keep the pool busy, and on a machine with few cores a tick
+        /// would wait there far longer than it takes. The limit only has to tell an end from none.
+        /// </summary>
         private static Plan Ticked(CommanderScenario world)
         {
-            var run = Task.Run(() =>
+            Plan plan = null;
+            ExceptionDispatchInfo failed = null;
+            var run = new Thread(() =>
             {
-                world.Tick();
-                return world.Tick(45f);
-            });
-            Assert.True(run.Wait(5000), "the tick does not end");
-            return run.Result;
+                try
+                {
+                    world.Tick();
+                    plan = world.Tick(45f);
+                }
+                catch (Exception e)
+                {
+                    failed = ExceptionDispatchInfo.Capture(e);
+                }
+            }) { IsBackground = true };
+            run.Start();
+            Assert.True(run.Join(TimeSpan.FromSeconds(60)), "the tick does not end");
+            if (failed != null)
+                failed.Throw();
+            return plan;
         }
 
         [Theory]

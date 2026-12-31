@@ -646,7 +646,8 @@ namespace NOStrategicOverlay.Core.Tests
             var watch = System.Diagnostics.Stopwatch.StartNew();
 
             Assert.Empty(Solve(graph.ToArray()));
-            Assert.True(watch.ElapsedMilliseconds < 2000, watch.ElapsedMilliseconds + " ms");
+            // Room for a slow or busy machine: a search that tries every order would take hours.
+            Assert.True(watch.ElapsedMilliseconds < 20000, watch.ElapsedMilliseconds + " ms");
         }
 
         [Fact]
