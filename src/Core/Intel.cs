@@ -91,6 +91,8 @@ namespace NOStrategicOverlay.Core
         /// <summary>The whole database: a contact that is not here any more has been destroyed.</summary>
         public List<Contact> Contacts = new List<Contact>();
         public List<OwnUnit> Units = new List<OwnUnit>();
+        /// <summary>Where enemy aircraft have lately been seen; they take no part in the ground picture.</summary>
+        public List<MapPoint> Aircraft = new List<MapPoint>();
     }
 
     public class IntelOptions

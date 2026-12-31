@@ -46,6 +46,12 @@ namespace NOStrategicOverlay
         private static float lastSides = float.NegativeInfinity;
         private static float nextWatch;
 
+        /// <summary>The harness is holding all releases back.</summary>
+        internal static bool HoldingReleases
+        {
+            get { return holdingBack; }
+        }
+
         private static void BindSupply()
         {
             var value = supplyKey.Value;

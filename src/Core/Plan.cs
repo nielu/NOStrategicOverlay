@@ -85,6 +85,8 @@ namespace NOStrategicOverlay.Core
         public string Reason;
         /// <summary>This tick is the one it was given up in.</summary>
         public bool GivenUp;
+        /// <summary>An attack that does not go for want of free vehicles.</summary>
+        public bool TooFew;
 
         public override string ToString()
         {
@@ -120,6 +122,8 @@ namespace NOStrategicOverlay.Core
         public AirPlan Air = new AirPlan();
         /// <summary>What was decided about supplies, for the log.</summary>
         public List<string> Supply = new List<string>();
+        /// <summary>What the side is short of, for what leaves the depots and for convoys.</summary>
+        public Demand Demand = new Demand();
     }
 
     /// <summary>Something of ours that needs ammunition or repair, as the logistics list has it.</summary>
@@ -163,6 +167,10 @@ namespace NOStrategicOverlay.Core
         /// The commander attacks enemy supplies, defends its own and flies supply and repair aircraft.
         /// </summary>
         public bool Supply;
+        /// <summary>Where enemy aircraft have lately been seen.</summary>
+        public List<MapPoint> EnemyAircraft = new List<MapPoint>();
+        /// <summary>A ground unit that waits for ammunition while no truck of ours is free, or null.</summary>
+        public MapPoint? TruckNeed;
         /// <summary>Null if the commander does not direct aircraft.</summary>
         public AirForce Air;
         /// <summary>The mission's escalation level allows a nuclear weapon.</summary>
@@ -272,6 +280,23 @@ namespace NOStrategicOverlay.Core
         public int CapAircraft = 2;
         public int StrikeAircraft = 2;
         public int DeadAircraft = 2;
+        /// <summary>This long at most with vehicles to spare in stock before they leave the depots.</summary>
+        public float ReleaseHold = 120f;
+        /// <summary>With this many to spare they leave at once.</summary>
+        public int ReleaseSurplus = 8;
+        /// <summary>The share of the starting funds that buying convoys leaves alone.</summary>
+        public float ConvoyFloor = 0.5f;
+        /// <summary>At least this long from one convoy bought to the next.</summary>
+        public float ConvoyInterval = 300f;
+        /// <summary>This long waiting for a truck before trucks are bought.</summary>
+        public float ConvoyTruckDelay = 90f;
+        /// <summary>Armour is bought for an attack before it is short of vehicles.</summary>
+        public bool ConvoyEarly;
+        /// <summary>The kinds of convoy it buys, the favourite first.</summary>
+        public ConvoyKind[] ConvoyOrder =
+            { ConvoyKind.AirDefence, ConvoyKind.Armour, ConvoyKind.Logistics, ConvoyKind.Mechanised };
+        /// <summary>Enemy aircraft this close to an own place are a threat to it.</summary>
+        public float AirWatch = 15000f;
 
         public PlannerOptions Copy()
         {

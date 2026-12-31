@@ -22,6 +22,8 @@ namespace NOStrategicOverlay.Core.Tests
         public readonly List<Goal> EnemyGoals = new List<Goal>();
         public readonly List<SupportNeed> Needs = new List<SupportNeed>();
         public readonly HashSet<string> Busy = new HashSet<string>();
+        public readonly List<MapPoint> EnemyAircraft = new List<MapPoint>();
+        public MapPoint? TruckNeed;
         public readonly SideMemory Memory = new SideMemory();
         public readonly Dictionary<string, string> Waiting = new Dictionary<string, string>();
         public readonly PlannerOptions Options = new PlannerOptions();
@@ -117,6 +119,7 @@ namespace NOStrategicOverlay.Core.Tests
                 Faction = "Blue", Now = now, Goals = Goals, EnemyGoals = EnemyGoals, Sites = Sites,
                 Memory = Memory, Units = Units, Busy = Busy, Needs = Needs, Intel = intel, Waiting = Waiting,
                 Air = Air, NuclearAllowed = NuclearAllowed, Warheads = Warheads, Supply = Supply,
+                EnemyAircraft = EnemyAircraft, TruckNeed = TruckNeed,
                 Geography = Geography.Build(
                     "Blue", Units, Memory.Contacts, Sites, now, intel, new GeographyOptions()),
                 Distances = new Straight()

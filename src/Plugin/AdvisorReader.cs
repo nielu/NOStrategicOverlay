@@ -135,6 +135,39 @@ namespace NOStrategicOverlay
             return SupportNeeds.From(Waiting(hq), Damaged(hq), sites, hq.faction.factionName, radius);
         }
 
+        /// <summary>
+        /// Where a ground unit or building waits for ammunition with nothing on its way, while none of the
+        /// side's trucks is free; else null.
+        /// </summary>
+        public static MapPoint? TruckNeed(FactionHQ hq)
+        {
+            var controller = hq.RearmMissionController;
+            if (controller == null)
+                return null;
+            var served = new HashSet<Unit>();
+            foreach (var mission in controller.RearmersWithMissions)
+                served.Add(mission.RequesterUnit);
+            Unit waiting = null;
+            foreach (var unit in controller.UnitsNeedingRearm)
+            {
+                if (unit != null && !unit.disabled && !(unit is Aircraft) && !(unit is Ship) && !served.Contains(unit))
+                {
+                    waiting = unit;
+                    break;
+                }
+            }
+            if (waiting == null)
+                return null;
+            foreach (var unit in UnitRegistry.allUnits)
+            {
+                Rearmer truck;
+                if (unit is GroundVehicle && !unit.disabled && unit.NetworkHQ == hq && unit.TryGetComponent(out truck)
+                    && !truck.Naval && truck.AvailableForMission && truck.Capacity > 0f)
+                    return null;
+            }
+            return ToPoint(waiting.GlobalPosition());
+        }
+
         private static List<RearmWait> Waiting(FactionHQ hq)
         {
             var found = new List<RearmWait>();

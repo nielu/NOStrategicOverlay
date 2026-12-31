@@ -11,6 +11,8 @@ namespace NOStrategicOverlay
     /// </summary>
     internal static class IntelReader
     {
+        /// <summary>Longer ago than this an aircraft is somewhere else.</summary>
+        private const float AircraftSeconds = 60f;
         private static readonly HashSet<string> Logged = new HashSet<string>();
         private static readonly HashSet<string> SupplyTypes = new HashSet<string>();
 
@@ -37,9 +39,14 @@ namespace NOStrategicOverlay
                     if (!info.TryGetUnit(out unit) || unit == null || unit.disabled || unit.definition == null)
                         continue;
                     UnitClass kind;
-                    if (unit.NetworkHQ == null || unit.NetworkHQ == hq || !TryClass(unit, out kind)
-                        || kind == UnitClass.Aircraft)
+                    if (unit.NetworkHQ == null || unit.NetworkHQ == hq || !TryClass(unit, out kind))
                         continue;
+                    if (kind == UnitClass.Aircraft)
+                    {
+                        if (Time.timeSinceLevelLoad - info.lastSpottedTime <= AircraftSeconds)
+                            reading.Aircraft.Add(ToPoint(info.lastKnownPosition));
+                        continue;
+                    }
                     reading.Contacts.Add(new Contact
                     {
                         Id = IdOf(unit),

@@ -15,7 +15,8 @@ namespace NOStrategicOverlay
     /// <summary>
     /// Runs both sides' commanders on the host, one step a frame, and holds their plans and task boards.
     /// What it does to the game: orders idle vehicles (GroundOrderRunner), chooses the AI aircraft that are put
-    /// up and where they fly (AirCommand, AirPilots), pays for finished tasks and tells those paid.
+    /// up and where they fly (AirCommand, AirPilots), releases vehicles from the depots and buys convoys
+    /// (ReinforcementRunner), pays for finished tasks and tells those paid.
     /// </summary>
     internal class AdvisorHost
     {
@@ -61,6 +62,7 @@ namespace NOStrategicOverlay
             public TaskJudge Judge;
             public GroundOrderRunner Orders;
             public readonly AirCommand Air = new AirCommand();
+            public ReinforcementRunner Reinforce;
         }
 
         private readonly AdvisorSchedule schedule = new AdvisorSchedule();
@@ -103,6 +105,7 @@ namespace NOStrategicOverlay
             BoardServer.Host = this;
             TaskHooks.Host = this;
             AirSpawnPatch.Host = this;
+            ReinforcementPatch.Host = this;
             foreach (var entry in Plugin.TaskSizes)
                 tasks.Rewards[entry.Key] = entry.Value.Value;
         }
@@ -158,6 +161,24 @@ namespace NOStrategicOverlay
                 || hq.faction == null || !sides.TryGetValue(hq.faction.factionName, out side) || side.Hq != hq)
                 return false;
             return side.Air.Deploy(hq, Time.timeSinceLevelLoad);
+        }
+
+        /// <summary>The game's turn to release vehicles. True if the game is not to do it itself.</summary>
+        public bool DeployVehicles(FactionHQ hq)
+        {
+            Side side;
+            if (!Plugin.AdvisorEnabled.Value || !Plugin.Reinforcements.Value || !running || !GameReader.IsHost
+                || !MissionManager.IsRunning || hq == null || hq.faction == null
+                || !sides.TryGetValue(hq.faction.factionName, out side) || side.Hq != hq || side.Plan == null)
+                return false;
+            var now = Time.timeSinceLevelLoad;
+            // A commander that has stopped planning no longer runs the side.
+            if (now - side.Reinforce.PlannedAt > 3f * Plugin.AdvisorTickSeconds.Value)
+                return false;
+            // While the experiment holds releases back nobody makes any.
+            if (!OrderExperiment.HoldingReleases)
+                side.Reinforce.Release(hq, side.Commander, side.Plan.Demand, now);
+            return true;
         }
 
         /// <summary>Call every frame.</summary>
@@ -655,7 +676,8 @@ namespace NOStrategicOverlay
                         // A new board must not look like an earlier one a client still holds.
                         Board = new TaskBoard(tasks, seeds.Next(1, 1 << 30)),
                         Judge = new TaskJudge(judging),
-                        Orders = new GroundOrderRunner(name)
+                        Orders = new GroundOrderRunner(name),
+                        Reinforce = new ReinforcementRunner(name)
                     };
                     sides.Add(name, side);
                     Plugin.Log.LogInfo(Tag + "commander for " + name + ", seed " + seed
@@ -722,9 +744,12 @@ namespace NOStrategicOverlay
                 Intel = intel,
                 Needs = side.Needs,
                 Supply = Plugin.Supply.Value,
+                EnemyAircraft = side.Reading.Aircraft,
                 Waiting = Ordering ? side.Orders.Waiting() : new Dictionary<string, string>()
             };
             ReadAir(side, input);
+            if (Plugin.Reinforcements.Value)
+                Run("trucks " + side.Name, () => input.TruckNeed = AdvisorReader.TruckNeed(side.Hq));
             Plan plan;
             try
             {
@@ -744,6 +769,10 @@ namespace NOStrategicOverlay
             // Two plans missed and the game has its aircraft back.
             side.Air.Take(plan.Air, input.Air, Time.timeSinceLevelLoad, 2f * Plugin.AdvisorTickSeconds.Value);
             side.Plan = plan;
+            side.Reinforce.PlannedAt = Time.timeSinceLevelLoad;
+            if (Plugin.Reinforcements.Value && Plugin.BuyConvoys.Value && !OrderExperiment.HoldingReleases)
+                Run("convoys " + side.Name, () => side.Reinforce.Buy(
+                    side.Hq, side.Commander, plan.Demand, Time.timeSinceLevelLoad));
             tacview.Planned(side.Name, plan, id => NameOf(id, null));
             UpdateTasks(side, plan);
             Version++;

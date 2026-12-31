@@ -81,7 +81,11 @@ namespace NOStrategicOverlay.Core
             random = new Random(seed);
             // Its own numbers, so that aircraft do not change what the ground forces do.
             air = new AirPlanner(new Random(seed ^ 0x5a5a));
+            Reinforcements = new Reinforcements(this.options);
         }
+
+        /// <summary>What leaves this side's depots and what it buys, by the plans' demand.</summary>
+        public Reinforcements Reinforcements { get; private set; }
 
         public PersonalityKind Personality { get; private set; }
 
@@ -161,6 +165,7 @@ namespace NOStrategicOverlay.Core
 
             Explain(plan, candidates, winner, kept, held);
             Remember(plan, winner, held, recons);
+            plan.Demand = Reinforcements.Read(situation, plan);
             plan.Air = air.Plan(situation, plan);
             foreach (var mission in plan.Air.Missions.Where(m => AirChooser.Supports(m.Kind)))
                 plan.Supply.Add("flight " + mission.Kind + " x" + mission.Wanted);
@@ -761,7 +766,8 @@ namespace NOStrategicOverlay.Core
             plan.Decisions.Add(new Decision
             {
                 Kind = candidate.Kind, TargetId = candidate.TargetId, Score = candidate.Score,
-                Minimum = candidate.Minimum, Verdict = verdict, Reason = reason, GivenUp = candidate.GivenUp
+                Minimum = candidate.Minimum, Verdict = verdict, Reason = reason, GivenUp = candidate.GivenUp,
+                TooFew = candidate.TooFew
             });
         }
     }

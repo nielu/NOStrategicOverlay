@@ -34,6 +34,8 @@ namespace NOStrategicOverlay
         internal static ConfigEntry<bool> GiveOrders;
         internal static ConfigEntry<bool> DirectAircraft;
         internal static ConfigEntry<bool> Supply;
+        internal static ConfigEntry<bool> Reinforcements;
+        internal static ConfigEntry<bool> BuyConvoys;
         internal static ConfigEntry<bool> CommanderTacview;
         internal static ConfigEntry<PersonalityChoice> BoscaliCommander;
         internal static ConfigEntry<PersonalityChoice> PrimevaCommander;
@@ -82,6 +84,11 @@ namespace NOStrategicOverlay
             Supply = Config.Bind("Commander", "Supply", true,
                 "Both sides' commanders attack enemy depots, ammunition dumps and supply trucks, defend their own "
                     + "and put up supply and repair aircraft");
+            Reinforcements = Config.Bind("Commander", "Reinforcements", true,
+                "Both sides' commanders decide which spare vehicles leave the depots, when and where");
+            BuyConvoys = Config.Bind("Commander", "BuyConvoys", true,
+                "Both sides' commanders buy convoys with their side's funds when they need them; "
+                    + "needs Reinforcements");
             CommanderTacview = Config.Bind("Commander", "Tacview", true,
                 "Write what the commanders intend into the game's Tacview recording, when you are the host");
             const string Leans = "'s commander, also set in the mission setup; Random draws one when the mission starts";
@@ -161,6 +168,16 @@ namespace NOStrategicOverlay
             catch (System.Exception e)
             {
                 Log.LogWarning("The game picks its own aircraft: " + e.Message);
+            }
+
+            // Without it the game releases vehicles from the depots itself.
+            try
+            {
+                ReinforcementPatch.Install(new Harmony(Guid));
+            }
+            catch (System.Exception e)
+            {
+                Log.LogWarning("The game releases vehicles itself: " + e.Message);
             }
 
             // Without it they go where the game sends them.

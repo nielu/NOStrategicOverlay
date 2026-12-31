@@ -37,6 +37,8 @@ namespace NOStrategicOverlay.Core
         public string Block;
         /// <summary>Given up in this tick.</summary>
         public bool GivenUp;
+        /// <summary>An attack blocked for want of free vehicles.</summary>
+        public bool TooFew;
         /// <summary>A strike's target that is not spotted: there is nothing to point at.</summary>
         public bool Unseen;
         /// <summary>An enemy depot, dump or supply truck, or the defence of one of ours.</summary>
