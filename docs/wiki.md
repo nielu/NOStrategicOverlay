@@ -28,15 +28,77 @@ personality, and `F11` repeats it.
 | `Gambler` | Attacks at thin odds, keeps no reserve and picks more freely among good targets |
 | `Quartermaster` | Plays cautiously, puts rearm and repair jobs near the top of the task list and pays more for them |
 
+How they differ in supply, reinforcements, missiles and warships. An empty cell is the standard behaviour, as
+described in the sections below.
+
+| Personality | Supply | Vehicles and convoys | Missiles | Warships |
+|---|---|---|---|---|
+| `Aggressive` | | Sends vehicles at once, buys more often and before an attack runs short, armour first, down to 35% of the starting funds | Smaller salvos against defences | Go closer |
+| `Cautious` | | Holds vehicles up to 3 minutes, buys less often, air defence first, keeps 65%, watches for aircraft twice as far | Waits until the defences are gone | Stay farther off |
+| `AirFocused` | | Buys air defence first, watches for aircraft 1.5 times as far | | |
+| `Raider` | Values enemy supplies 4 times as high and raids them before taking a base no objective names | Buys a bit more often, mechanised first, down to 40% | | |
+| `Fortress` | Values defending its own supplies much higher | Holds vehicles up to 5 minutes, air defence first, keeps 60%, watches for aircraft twice as far | | Stay farther off |
+| `Methodical` | | Holds vehicles up to 5 minutes, buys less often, air defence first, keeps 60%, watches for aircraft 1.5 times as far | Waits until the defences are gone | |
+| `Gambler` | | Sends vehicles at once, buys most often and before an attack runs short, armour first, down to 20% | Smaller salvos against defences | Go closest |
+| `Quartermaster` | Values enemy supplies and its own higher, flies up to two supply or repair aircraft without delay | Buys trucks as soon as they are needed and first, down to 40% | | |
+
 ### What it controls
 
 | | What it does | What it leaves alone |
 |---|---|---|
-| Ground vehicles | Gathers them before attacking, defends, scouts, parks spare ones off the runways | Vehicles a player ordered or delivered, mission-scripted or holding units |
+| Ground vehicles | Gathers them before attacking, defends, scouts, parks spare ones off the runways | Vehicles a player ordered or delivered, mission-scripted or holding units, strategic launchers |
+| Reinforcements | Releases spare vehicles from the depots and buys convoys | The mission's reserve |
+| Long-range missiles | Chooses what ballistic launchers and warships fire on | The firing itself |
+| Warships | Places idle destroyers, frigates, corvettes and patrol boats | Carriers, landing craft, ships under a player's or the mission's order |
 | Artillery | Points it at the main attack | Its driving, firing and rearming |
 | AI aircraft | Chooses what takes off (within your aircraft limit) and sends it on missions | Player aircraft. AI still dodges missiles and goes home when empty or low |
 
 **Your orders always win.** The commander never gives AI aircraft nuclear weapons.
+
+## Supply
+
+- **Attacking:** enemy vehicle depots, ammunition dumps, supply trucks and factories are targets. Dumps side by
+  side count as one; a truck has to have been seen recently. A base no objective names comes before a raid on them.
+  While the main attack is elsewhere, a depot, dump or truck can still be on the task board as a `STRIKE`.
+- **Defending:** your own factories, depots and dumps under threat get defenders.
+- **Supply and repair flights:** when vehicles or ships have waited 90 seconds for ammunition, or a base for
+  repair, an AI aircraft is put up and the game's pilot flies it. One at a time, and 10 minutes before another
+  for the same need. A side limited to one AI aircraft gets none.
+
+## Reinforcements and convoys
+
+- **What can be sent:** only the vehicles the mission stocks above its reserve, and those the commander bought.
+- **When:** vehicles for a defence or against enemy aircraft, and ammunition trucks, leave at once. The rest
+  wait up to 2 minutes, or until 8 are to spare, and leave together. They come out of a depot near the need.
+- **Convoys:** bought with your side's funds only when nothing in stock will do: trucks for units waiting for
+  ammunition, air defence against aircraft near your bases, armour or mechanised for an attack short of vehicles.
+- **Limits:** at most one every 5 minutes, only the mission's own convoys, never taking the funds below half of
+  what the side started with. A side that starts with no funds buys none, and without a working depot nothing is
+  released or bought.
+
+## Long-range missiles
+
+The commander chooses the targets of ballistic launchers and warships' long-range missiles. A launcher with no
+target from it holds its fire.
+
+- **Escalation:** ballistic launchers fire only once the mission is past its strategic escalation level.
+- **Targets:** factories, depots, dumps, air defences and groups of 4 or more vehicles; warships also enemy ships.
+  Other buildings are not fired on with conventional warheads, and ballistic missiles skip minor air defences.
+- **Air defences:** against missile defences the salvo is made large enough to get through, or the target is left
+  alone. Enemy ships are fired on anyway, with what there is.
+- **Nuclear:** only factories and clusters of strategic buildings, never within 3 km of your units, buildings,
+  bases or players. A defended one is fired on only if a single launcher has enough warheads to get through.
+- A target just fired on is left alone for at least 3 minutes.
+
+## Warships
+
+- One ship goes to cover each place of yours under threat that it can; the others support the main attack, or
+  else cover too.
+- A ship stands off within gun range, stays clear of stronger enemy ships and coastal guns, and sails round land.
+- A ship you have ordered stays yours for the rest of the mission. A ship the mission has ordered is left alone
+  until it has been there.
+- Targets too far inland are out of reach. Ships with only over-the-horizon missiles against surface targets are
+  not moved.
 
 ## Playing with it
 
@@ -69,7 +131,7 @@ Bigger and more important tasks pay more.
 |---|---|---|---|
 | `ATTACK` | Take a base | Troops or vehicles; APCs and IFVs capture best. Or clear the defenders | The base is yours |
 | `DEFEND` | Hold a base under threat | Anything that kills the attackers | The threat is destroyed or gone for 2 minutes, the base is still yours and at least one attacker died |
-| `STRIKE` | Destroy factories or a convoy | Bombs or missiles | All the listed targets are destroyed |
+| `STRIKE` | Destroy factories, a convoy or supplies | Bombs or missiles | All the listed targets are destroyed |
 | `DEAD` | Destroy air defences | Anti-radiation missiles or stand-off weapons | All the listed air defences are destroyed |
 | `SEAD` | Jam a radar site while the task above it is carried out | An aircraft with a jamming pod (not the self-protection ECM pod) | At least 20 seconds of jamming and the covered task succeeds |
 | `CAP` | Cover a threatened base | Air-to-air weapons | You shot down an aircraft near the base and the cover is no longer needed |
@@ -108,6 +170,11 @@ In `BepInEx/config/com.noms.strategicoverlay.cfg` (the host's settings apply to 
 |---|---|---|
 | `[Commander] GiveOrders` | true | Ground units follow the plan |
 | `[Commander] DirectAircraft` | true | The commander chooses and steers AI aircraft |
+| `[Commander] Supply` | true | Attacks enemy supplies, defends its own, flies supply and repair runs (the runs need `DirectAircraft`) |
+| `[Commander] Reinforcements` | true | Releases spare vehicles from the depots; off, the game does |
+| `[Commander] BuyConvoys` | true | Buys convoys with the side's funds; needs `Reinforcements` |
+| `[Commander] Launchers` | true | Chooses what long-range missiles fire on; off, the game does |
+| `[Commander] Ships` | true | Places idle warships |
 | `[Commander] Tacview` | true | Writes the commanders' intent into the game's Tacview recording |
 | `[Commander] BoscaliPersonality`, `PrimevaPersonality` | Random | `Random` or a personality, for that side; also set in the mission setup and applied at mission start |
 | `[Tasks] Enabled` | true | Task board completion and rewards |
@@ -118,7 +185,9 @@ Keys: `F10` cycles map labels. `F11` writes the current plan to `BepInEx/LogOutp
 
 ## Known limits
 
-- The commander does not choose which ground reinforcements spawn.
+- The commander gets vehicles only from the mission's stock and convoys.
+- A ship you have ordered cannot be handed back to the commander.
+- Warships avoid only enemies your side knows about, and coastal guns only up to 10 km of reach.
 - SEAD works only against radar air defences.
 - There are no timed strikes or holding orbits; linked tasks are coordinated only loosely.
 - If the host changes side, claims are reset.
