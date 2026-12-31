@@ -94,6 +94,9 @@ namespace NOStrategicOverlay
         {
             if (vehicle.GetHoldPosition() || OrderExperiment.Holds(vehicle))
                 return true;
+            // A strategic launcher is in reach of anything from where it stands, and fires only standing.
+            if (Plugin.Launchers.Value && LauncherPatch.Installed && LauncherRunner.Strategic(vehicle))
+                return true;
             var waypoints = WaypointsField == null ? null : WaypointsField.GetValue(vehicle) as ICollection;
             if (waypoints != null && waypoints.Count > 0)
                 return true;

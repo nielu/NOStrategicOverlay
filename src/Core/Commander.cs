@@ -82,7 +82,11 @@ namespace NOStrategicOverlay.Core
             // Its own numbers, so that aircraft do not change what the ground forces do.
             air = new AirPlanner(new Random(seed ^ 0x5a5a));
             Reinforcements = new Reinforcements(this.options);
+            Launchers = new LaunchControl(this.options);
         }
+
+        /// <summary>What this side's long-range missiles are spent on.</summary>
+        public LaunchControl Launchers { get; private set; }
 
         /// <summary>What leaves this side's depots and what it buys, by the plans' demand.</summary>
         public Reinforcements Reinforcements { get; private set; }

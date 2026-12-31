@@ -298,6 +298,22 @@ namespace NOStrategicOverlay.Core
         /// <summary>Enemy aircraft this close to an own place are a threat to it.</summary>
         public float AirWatch = 15000f;
 
+        /// <summary>Whether long-range missiles are ever massed to get through air defences.</summary>
+        public bool Saturate = true;
+        /// <summary>Missiles sent for each one the defences over a target can take.</summary>
+        public float SaturationMargin = 1.5f;
+        /// <summary>Seconds an order to fire stands, for every launcher of it to make ready.</summary>
+        public float LaunchHold = 60f;
+        /// <summary>Seconds before a target is fired on again.</summary>
+        public float LaunchRetry = 180f;
+        /// <summary>Known vehicles this close (metres) that are worth a missile.</summary>
+        public int LaunchMass = 4;
+        public float LaunchMassRadius = 500f;
+        /// <summary>Buildings this close (metres) make a cluster worth a nuclear warhead.</summary>
+        public float LaunchClusterRadius = 2000f;
+        /// <summary>The least value of an air defence worth a ballistic missile.</summary>
+        public float LaunchMinValue = 5f;
+
         public PlannerOptions Copy()
         {
             return (PlannerOptions)MemberwiseClone();

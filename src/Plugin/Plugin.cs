@@ -36,6 +36,7 @@ namespace NOStrategicOverlay
         internal static ConfigEntry<bool> Supply;
         internal static ConfigEntry<bool> Reinforcements;
         internal static ConfigEntry<bool> BuyConvoys;
+        internal static ConfigEntry<bool> Launchers;
         internal static ConfigEntry<bool> CommanderTacview;
         internal static ConfigEntry<PersonalityChoice> BoscaliCommander;
         internal static ConfigEntry<PersonalityChoice> PrimevaCommander;
@@ -89,6 +90,9 @@ namespace NOStrategicOverlay
             BuyConvoys = Config.Bind("Commander", "BuyConvoys", true,
                 "Both sides' commanders buy convoys with their side's funds when they need them; "
                     + "needs Reinforcements");
+            Launchers = Config.Bind("Commander", "Launchers", true,
+                "Both sides' commanders choose what ballistic launchers and warships' missiles fire on, and hold "
+                    + "fire where air defences would stop them");
             CommanderTacview = Config.Bind("Commander", "Tacview", true,
                 "Write what the commanders intend into the game's Tacview recording, when you are the host");
             const string Leans = "'s commander, also set in the mission setup; Random draws one when the mission starts";
@@ -188,6 +192,16 @@ namespace NOStrategicOverlay
             catch (System.Exception e)
             {
                 Log.LogWarning("The game releases vehicles itself: " + e.Message);
+            }
+
+            // Without it launchers and warships fire as the game likes.
+            try
+            {
+                LauncherPatch.Install(new Harmony(Guid));
+            }
+            catch (System.Exception e)
+            {
+                Log.LogWarning("Launchers fire as the game likes: " + e.Message);
             }
 
             // Without it they go where the game sends them.

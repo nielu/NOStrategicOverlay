@@ -16,7 +16,8 @@ namespace NOStrategicOverlay
     /// Runs both sides' commanders on the host, one step a frame, and holds their plans and task boards.
     /// What it does to the game: orders idle vehicles (GroundOrderRunner), chooses the AI aircraft that are put
     /// up and where they fly (AirCommand, AirPilots), releases vehicles from the depots and buys convoys
-    /// (ReinforcementRunner), pays for finished tasks and tells those paid.
+    /// (ReinforcementRunner), chooses what long-range missiles are for (LauncherRunner), pays for finished tasks
+    /// and tells those paid.
     /// </summary>
     internal class AdvisorHost
     {
@@ -63,6 +64,7 @@ namespace NOStrategicOverlay
             public GroundOrderRunner Orders;
             public readonly AirCommand Air = new AirCommand();
             public ReinforcementRunner Reinforce;
+            public LauncherRunner Launch;
         }
 
         private readonly AdvisorSchedule schedule = new AdvisorSchedule();
@@ -106,6 +108,7 @@ namespace NOStrategicOverlay
             TaskHooks.Host = this;
             AirSpawnPatch.Host = this;
             ReinforcementPatch.Host = this;
+            LauncherPatch.Host = this;
             foreach (var entry in Plugin.TaskSizes)
                 tasks.Rewards[entry.Key] = entry.Value.Value;
         }
@@ -182,6 +185,35 @@ namespace NOStrategicOverlay
             else
                 Purchases.Deliver(hq);
             return commanded;
+        }
+
+        /// <summary>
+        /// The missiles a fire control may send, by target: empty to hold fire. Null to leave it to the game.
+        /// </summary>
+        public Dictionary<PersistentID, int> LaunchTargets(FactionHQ hq, FireControl control)
+        {
+            var side = Launching(hq);
+            return side == null ? null : side.Launch.Orders(hq, control, side.Commander.Launchers, side.Plan);
+        }
+
+        /// <summary>The same as last asked, for the salvo being made of it.</summary>
+        public Dictionary<PersistentID, int> LaunchSalvo(FireControl control)
+        {
+            var unit = LauncherPatch.UnitOf(control);
+            var side = unit == null || OrderExperiment.Holds(unit) ? null : Launching(unit.NetworkHQ);
+            return side == null ? null : side.Launch.Last(control);
+        }
+
+        /// <summary>The side whose commander chooses what its missiles are for, or null.</summary>
+        private Side Launching(FactionHQ hq)
+        {
+            Side side;
+            return Plugin.AdvisorEnabled.Value && Plugin.Launchers.Value && running && GameReader.IsHost
+                && MissionManager.IsRunning && hq != null && hq.faction != null
+                && sides.TryGetValue(hq.faction.factionName, out side) && side.Hq == hq && side.Plan != null
+                // A commander that has stopped planning no longer runs the side.
+                && Time.timeSinceLevelLoad - side.Reinforce.PlannedAt <= 3f * Plugin.AdvisorTickSeconds.Value
+                ? side : null;
         }
 
         /// <summary>Call every frame.</summary>
@@ -680,7 +712,8 @@ namespace NOStrategicOverlay
                         Board = new TaskBoard(tasks, seeds.Next(1, 1 << 30)),
                         Judge = new TaskJudge(judging),
                         Orders = new GroundOrderRunner(name),
-                        Reinforce = new ReinforcementRunner(name)
+                        Reinforce = new ReinforcementRunner(name),
+                        Launch = new LauncherRunner(name)
                     };
                     sides.Add(name, side);
                     Plugin.Log.LogInfo(Tag + "commander for " + name + ", seed " + seed
