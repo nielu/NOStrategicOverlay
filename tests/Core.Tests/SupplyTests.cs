@@ -303,6 +303,210 @@ namespace NOStrategicOverlay.Core.Tests
             Assert.Empty(directions);
         }
 
+        [Theory]
+        [InlineData(false, AirCapability.AntiAir, true)]
+        [InlineData(true, AirCapability.Supply, true)]
+        [InlineData(true, AirCapability.Vehicles, false)]
+        [InlineData(true, AirCapability.NavalSupply, false)]
+        [InlineData(true, AirCapability.Repair, false)]
+        public void Of_what_the_game_has_switched_off_only_vehicle_rearming_is_used(
+            bool disabled, AirCapability can, bool used)
+        {
+            Assert.Equal(used, AirRules.Accepts(disabled, can));
+        }
+
+        [Fact]
+        public void The_next_repair_aircraft_waits_ten_minutes()
+        {
+            world.Air = Force();
+            world.Air.Repair = new MapPoint();
+            world.Tick();
+            Assert.Equal(new[] { "engineer" }, Support(world.Tick(90f)));
+            var one = new AirUnit { Id = "a1", Can = AirCapability.Repair };
+            world.Air.Flying.Add(one);
+            world.Tick(135f);
+            one.Spent = true;
+
+            Assert.Empty(Support(world.Tick(180f)));
+            world.Air.Flying.Clear();
+            Assert.Empty(Support(world.Tick(720f)));
+            Assert.Equal(new[] { "engineer" }, Support(world.Tick(735f)));
+        }
+
+        [Fact]
+        public void A_support_aircraft_that_lingers_gives_up_its_place()
+        {
+            world.Air = Force();
+            world.Air.Repair = new MapPoint();
+            world.Air.Flying.Add(new AirUnit { Id = "a1", Can = AirCapability.Repair });
+            Assert.Empty(Support(world.Tick()));
+            Assert.Empty(Support(world.Tick(555f)));
+
+            var plan = world.Tick(600f);
+
+            Assert.Equal(new[] { "engineer" }, Support(plan));
+            Assert.Empty(plan.Air.Missions.Single(m => m.Kind == AirMissionKind.Repair).Aircraft);
+        }
+
+        [Theory]
+        [InlineData(1, 0)]
+        [InlineData(2, 1)]
+        [InlineData(4, 1)]
+        [InlineData(5, 2)]
+        public void A_small_air_force_has_at_most_one_support_aircraft(int limit, int flights)
+        {
+            world.Personality = PersonalityKind.Quartermaster;
+            world.Air = Force();
+            world.Air.Limit = limit;
+            world.Air.Rearm = new MapPoint();
+
+            Assert.Equal(flights, Support(world.Tick()).Length);
+        }
+
+        [Theory]
+        // One free place beside a spent aircraft: the combat mission has it.
+        [InlineData(2, false, 0)]
+        // Two free: one each.
+        [InlineData(2, true, 1)]
+        public void Support_does_not_take_the_last_combat_place(int limit, bool empty, int flights)
+        {
+            world.Personality = PersonalityKind.Quartermaster;
+            world.Enemy("target", 20000f, strength: 0f, kind: UnitClass.Building);
+            world.Destroy("target", 0.5f);
+            world.Air = Force();
+            world.Air.Limit = limit;
+            world.Air.Rearm = new MapPoint();
+            if (!empty)
+                world.Air.Flying.Add(new AirUnit { Id = "old", Can = AirCapability.AntiAir, Spent = true });
+
+            var plan = world.Tick();
+
+            Assert.Equal(flights, Support(plan).Length);
+            Assert.Contains(plan.Air.Spawns, s => s.MissionKey.StartsWith("Strike"));
+        }
+
+        [Fact]
+        public void A_support_aircraft_already_up_leaves_the_other_place_to_combat()
+        {
+            world.Personality = PersonalityKind.Quartermaster;
+            world.Air = Force();
+            world.Air.Limit = 2;
+            world.Air.Rearm = new MapPoint();
+            world.Air.Flying.Add(new AirUnit { Id = "a1", Can = AirCapability.Repair, Spent = true });
+
+            Assert.Empty(Support(world.Tick()));
+        }
+
+        [Theory]
+        [InlineData(PersonalityKind.Balanced, "Capture:strip")]
+        // A raider goes for the bunker first.
+        [InlineData(PersonalityKind.Raider, "Interdict:bunker")]
+        public void A_supply_node_does_not_keep_the_commander_from_bases_no_goal_names(
+            PersonalityKind kind, string attack)
+        {
+            world.Personality = kind;
+            world.Site("fort", "Red", 30000f);
+            world.Capture("fort", 1f);
+            world.Look("fort");
+            for (var i = 0; i < 20; i++)
+                world.Enemy("tank" + i, 30000f, i * 10f);
+            world.Site("strip", "Red", 0f, 15000f);
+            world.Look("strip");
+            Node("bunker", 500f, -15000f);
+
+            Assert.Equal(attack, world.Tick().MainAttack.Key);
+        }
+
+        [Fact]
+        public void No_task_to_destroy_what_stands_in_a_base_being_taken()
+        {
+            world.Site("town", "Red", 15000f);
+            world.Capture("town", 0.2f);
+            world.Look("town");
+            Node("bunker", 15500f);
+
+            var first = world.Tick();
+            Assert.Equal("Capture:town", first.MainAttack.Key);
+            Assert.DoesNotContain(first.Unmanned.Concat(first.Paused), o => o.TargetId == "bunker");
+
+            // Another attack takes over, and the capture stays on the list.
+            world.Site("near", "Red", 0f, 4000f);
+            world.Capture("near", 1f);
+            world.Look("near");
+            var second = world.Tick(45f);
+
+            Assert.Equal("Capture:near", second.MainAttack.Key);
+            Assert.DoesNotContain(
+                second.Operations.Concat(second.Unmanned).Concat(second.Paused), o => o.TargetId == "bunker");
+        }
+
+        [Fact]
+        public void A_truck_that_drives_off_takes_nothing_of_the_depot_with_it()
+        {
+            var truck = Node("1201", 20300f, kind: UnitClass.Vehicle);
+            var depot = Node("depot", 20000f);
+            var first = world.Tick();
+            truck.Position = new MapPoint(20300f, 15000f);
+            truck.LastSeen = depot.LastSeen = 45f;
+            var second = world.Tick(45f);
+
+            foreach (var plan in new[] { first, second })
+            {
+                var all = plan.Operations.Concat(plan.Unmanned).Concat(plan.Paused)
+                    .Where(o => o.Kind == OperationKind.Interdict).ToList();
+                Assert.Equal(new[] { "1201", "depot" }, all.Select(o => o.TargetId).OrderBy(i => i).ToArray());
+                var node = plan.Operations.Concat(plan.Unmanned).Single(o => o.Kind == OperationKind.Interdict);
+                Assert.Equal(node.TargetId == "depot" ? new[] { "depot" } : new[] { "1201" }, node.Members);
+                Assert.Equal(20000f, all.Single(o => o.TargetId == "depot").Position.X);
+            }
+        }
+
+        [Fact]
+        public void A_convoy_named_after_a_truck_does_not_share_its_name()
+        {
+            var truck = Node("1201", 20000f, kind: UnitClass.Vehicle);
+            var others = Enumerable.Range(0, 3)
+                .Select(i => world.Enemy("130" + i, 20400f + i * 50f, strength: 0.1f)).ToList();
+            world.Supply = false;
+            world.Tick();
+            // One with an earlier id joins, so that the truck is not what the convoy is found by.
+            others.Add(world.Enemy("1100", 20600f, strength: 0.1f, lastSeen: 45f));
+            truck.LastSeen = 45f;
+            foreach (var other in others)
+                other.LastSeen = 45f;
+            world.Tick(45f);
+            world.Supply = true;
+            truck.Position = new MapPoint(20000f, 12000f);
+            truck.LastSeen = 90f;
+            foreach (var other in others)
+                other.LastSeen = 90f;
+
+            var plan = world.Tick(90f);
+
+            var keys = plan.Decisions.Select(d => d.Kind + ":" + d.TargetId).ToList();
+            Assert.Equal(keys.Distinct(), keys);
+        }
+
+        [Fact]
+        public void The_players_supply_task_stays_on_its_node()
+        {
+            world.Site("town", "Red", 10000f);
+            world.Capture("town", 1f);
+            world.Look("town");
+            var nodes = new[] { Node("depot1", 30000f, -8000f), Node("depot2", 30000f, 8000f) };
+
+            string first = null;
+            for (var tick = 0; tick < 6; tick++)
+            {
+                var now = tick * 45f;
+                nodes[tick % 2].LastSeen = now;
+                var plan = world.Tick(now);
+                var listed = plan.Unmanned.Single(o => o.Kind == OperationKind.Interdict).TargetId;
+                first = first ?? listed;
+                Assert.Equal(first, listed);
+            }
+        }
+
         [Fact]
         public void Rearming_and_repair_loadouts_are_the_commanders_to_put_up()
         {

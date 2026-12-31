@@ -15,8 +15,10 @@ namespace NOStrategicOverlay
     {
         private const float SidesSeconds = 60f;
         private const float WatchSeconds = 60f;
-        /// <summary>A depot's own rail carries a vehicle 25 m, and the game then orders it 60 m ahead.</summary>
-        private const float DroveOff = 40f;
+        /// <summary>
+        /// From the depot's own place, its rail alone carries a vehicle about 48 m: farther, it has driven.
+        /// </summary>
+        private const float DroveOff = 65f;
         private static readonly float[] ReportAt = { 10f, 30f, WatchSeconds };
 
         private class Watch

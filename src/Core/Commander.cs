@@ -55,6 +55,10 @@ namespace NOStrategicOverlay.Core
         private readonly Dictionary<string, HashSet<string>> convoys = new Dictionary<string, HashSet<string>>();
         /// <summary>The strikes so far: see Proposer.Name.</summary>
         private readonly Dictionary<string, HashSet<string>> strikes = new Dictionary<string, HashSet<string>>();
+        /// <summary>Bases that have been the main attack and are not ours yet: their captures stay listed.</summary>
+        private readonly HashSet<string> taking = new HashSet<string>(StringComparer.Ordinal);
+        /// <summary>The supply node last put up for the players, or null.</summary>
+        private string listed;
         /// <summary>The enemy supply nodes so far, by name: see Proposer.Name.</summary>
         private readonly Dictionary<string, HashSet<string>> supplies = new Dictionary<string, HashSet<string>>();
         /// <summary>The groups of enemy air defences at the last tick, by name.</summary>
@@ -105,16 +109,28 @@ namespace NOStrategicOverlay.Core
             var attacks = Proposer.Attacks(situation, threats, convoys, strikes, supplies);
             MoveOn(situation, attacks, current);
             MoveOn(situation, attacks, suspended);
+            taking.RemoveWhere(id => !situation.Sites.Any(s => s.Id == id && s.Owner != input.Faction)
+                || GivenUpLately(OperationKind.Capture + ":" + id, input.Now));
+            LeaveOut(situation, attacks, attacks);
             var candidates = Assess(situation, attacks, pool);
             if (situation.Goals.Count > 0 && ((current != null && current.Opportunity)
-                || (suspended != null && suspended.Opportunity) || candidates.All(c => c.Block != null)))
+                || (suspended != null && suspended.Opportunity)
+                || candidates.Where(c => !c.Supply).All(c => c.Block != null)))
                 AddOpportunities(situation, attacks, candidates, pool);
             var recons = Proposer.Recons(situation, attacks);
-            var winner = Choose(candidates);
+            // With no goal to attack, a free base comes before a raid on supplies.
+            var bases = !options.RaidsBeforeBases && candidates.Any(a => a.Opportunity && a.Block == null);
+            var winner = Choose(bases ? candidates.Where(a => !a.Supply).ToList() : candidates);
             var held = Held(input.Now, winner, candidates);
             if (held != null)
                 winner = null;
             var kept = winner != null && RunningAs(winner.Key) != null;
+            if (winner != null && winner.Kind == OperationKind.Capture)
+            {
+                taking.Add(winner.TargetId);
+                LeaveOut(situation, attacks, attacks);
+                LeaveOut(situation, attacks, candidates);
+            }
 
             var main = new Force();
             if (winner != null)
@@ -151,6 +167,20 @@ namespace NOStrategicOverlay.Core
             return plan;
         }
 
+        /// <summary>No supply node is a target of its own inside a base that is being taken.</summary>
+        private void LeaveOut(Situation situation, List<Candidate> attacks, List<Candidate> from)
+        {
+            var bases = situation.Sites.Where(s => taking.Contains(s.Id)).ToList();
+            from.RemoveAll(c => c.Supply
+                && bases.Any(b => Situation.Distance(b.Position, c.Position) <= situation.Radius(b)));
+        }
+
+        private bool GivenUpLately(string key, float now)
+        {
+            float at;
+            return givenUp.TryGetValue(key, out at) && now - at < options.Cooldown;
+        }
+
         /// <summary>
         /// While the main attack is elsewhere, the best enemy supply node is still put up for the players,
         /// with no vehicles of ours.
@@ -159,17 +189,18 @@ namespace NOStrategicOverlay.Core
         {
             if (winner != null && winner.Supply)
             {
+                listed = winner.Key;
                 plan.Supply.Add("attack " + winner.TargetId);
                 return;
             }
-            float at;
+            // The same as last time while it will do, so that the task does not wander between like ones.
             var spare = attacks
-                .Where(a => a.Supply && !a.GivenUp
-                    && !(givenUp.TryGetValue(a.Key, out at) && situation.Input.Now - at < options.Cooldown))
-                .OrderByDescending(a => a.Value).ThenByDescending(a => a.Score.Total)
-                .ThenBy(a => a.Key, StringComparer.Ordinal).FirstOrDefault();
+                .Where(a => a.Supply && !a.GivenUp && !GivenUpLately(a.Key, situation.Input.Now))
+                .OrderByDescending(a => a.Key == listed).ThenByDescending(a => a.Value)
+                .ThenByDescending(a => a.Score.Total).ThenBy(a => a.Key, StringComparer.Ordinal).FirstOrDefault();
             if (spare == null)
                 return;
+            listed = spare.Key;
             plan.Unmanned.Add(Unstaffed(situation, spare));
             plan.Supply.Add("target for players " + spare.TargetId);
         }

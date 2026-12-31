@@ -49,7 +49,10 @@ namespace NOStrategicOverlay
         private static void BindStrikes()
         {
             if (!ready)
+            {
+                Plugin.Log.LogWarning(Tag + "target choice off: orders could not be bound, so there is no key for it");
                 return;
+            }
             try
             {
                 modeField = Field(typeof(FireControl), "targetAcquisitionMode");
@@ -247,11 +250,30 @@ namespace NOStrategicOverlay
                 Unit at;
                 var found = UnitRegistry.TryGetUnit(missile.targetID, out at) && at != null;
                 Info("launch " + restriction.Name + " missile=\""
-                    + (missile.definition != null ? missile.definition.unitName : "?") + "\" at="
+                    + (missile.definition != null ? missile.definition.unitName : "?")
+                    // False for what the restriction does not govern: a turret's missiles, say.
+                    + "\" ofFireControl=" + OfFireControl(restriction, missile) + " at="
                     + (found ? Describe(at) : "id=" + missile.targetID)
                     + " onChosen=" + (restriction.Target != null && missile.targetID == restriction.Target.persistentID));
             }
             restriction.Launched.Clear();
+        }
+
+        /// <summary>Whether the missile is a weapon of one of the fire controls' stations.</summary>
+        private static bool OfFireControl(Restriction restriction, Missile missile)
+        {
+            var weapon = missile.GetWeaponInfo();
+            foreach (var control in restriction.Controls)
+            {
+                if (control == null)
+                    continue;
+                foreach (var station in (List<WeaponStation>)stationsField.GetValue(control))
+                {
+                    if (station.WeaponInfo == weapon)
+                        return true;
+                }
+            }
+            return false;
         }
 
         /// <summary>Rounds left and full for each weapon the fire control has.</summary>

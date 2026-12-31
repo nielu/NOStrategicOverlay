@@ -65,7 +65,10 @@ namespace NOStrategicOverlay
                 force.Types.Add(new AircraftType { Id = pair.Key, Available = available, Loadouts = loadouts });
             }
             if (Plugin.Supply.Value)
+            {
                 ReadWaiting(hq, force);
+                LogUnserved(hq, force);
+            }
             return force;
         }
 
@@ -83,14 +86,69 @@ namespace NOStrategicOverlay
                     force.Rearm = ToPoint(unit.GlobalPosition());
                 if (controller != null && controller.TryGetUnitNeedingRearm(true, false, out unit))
                     force.NavalRearm = ToPoint(unit.GlobalPosition());
-                Airbase airbase;
-                if (hq.TryGetAirbaseNeedingRepair(Datum.origin.GlobalPosition(), out airbase))
-                    force.Repair = ToPoint(airbase.center.GlobalPosition());
+                force.Repair = Damaged(hq);
             }
             catch (Exception e)
             {
                 LogSupply("no supply or repair aircraft, the need cannot be read: " + e.Message);
             }
+        }
+
+        /// <summary>A repair vehicle mends what is within this of it (metres).</summary>
+        private const float RepairReach = 300f;
+
+        /// <summary>
+        /// An own base with a destroyed building that the game can bring back and no repair vehicle beside it
+        /// at work, or null.
+        /// </summary>
+        private static MapPoint? Damaged(FactionHQ hq)
+        {
+            List<GlobalPosition> repairers = null;
+            foreach (var airbase in Bases(hq))
+            {
+                if (airbase.AttachedAirbase || airbase.center == null)
+                    continue;
+                foreach (var building in airbase.buildings)
+                {
+                    if (building == null || !building.disabled || !building.IsRepairable())
+                        continue;
+                    repairers = repairers ?? Repairers(hq);
+                    var at = building.GlobalPosition();
+                    if (!repairers.Any(r => FastMath.InRange(r, at, RepairReach)))
+                        return ToPoint(airbase.center.GlobalPosition());
+                }
+            }
+            return null;
+        }
+
+        private static List<GlobalPosition> Repairers(FactionHQ hq)
+        {
+            var found = new List<GlobalPosition>();
+            foreach (var unit in UnitRegistry.allUnits)
+            {
+                var vehicle = unit as GroundVehicle;
+                Repairer repairer;
+                if (vehicle != null && !vehicle.disabled && vehicle.NetworkHQ == hq
+                    && vehicle.TryGetComponent(out repairer))
+                    found.Add(vehicle.GlobalPosition());
+            }
+            return found;
+        }
+
+        /// <summary>A need that nothing to be had can fly, told once for each.</summary>
+        private static void LogUnserved(FactionHQ hq, AirForce force)
+        {
+            Action<MapPoint?, AirMissionKind> look = (at, kind) =>
+            {
+                if (at.HasValue && !force.Types.Any(t => t.Loadouts.Any(l => AirChooser.Serves(l.Can, kind))))
+                {
+                    LogSupply(hq.faction.factionName + " has a " + kind
+                        + " need and no aircraft type it can put up serves it");
+                }
+            };
+            look(force.Rearm, AirMissionKind.Supply);
+            look(force.NavalRearm, AirMissionKind.NavalSupply);
+            look(force.Repair, AirMissionKind.Repair);
         }
 
         private static void LogSupply(string message)
@@ -345,8 +403,8 @@ namespace NOStrategicOverlay
                 for (var i = 0; i < standard.Length; i++)
                 {
                     var one = standard[i];
-                    if (one != null && !one.disabled && one.loadout != null)
-                        Add(hq, entry, i + " " + one.Name, one.loadout, one.FuelRatio);
+                    if (one != null && one.loadout != null)
+                        Add(hq, entry, i + " " + one.Name, one.loadout, one.FuelRatio, one.disabled);
                 }
                 return entry;
             }
@@ -371,18 +429,19 @@ namespace NOStrategicOverlay
             {
                 var loadout = new Loadout(built.Mounts
                     .Select(id => id == null ? Loadout.Mount.Empty : new Loadout.Mount(mounts[id])).ToList());
-                Add(hq, entry, built.Id, loadout, definition.aircraftParameters.DefaultFuelLevel);
+                Add(hq, entry, built.Id, loadout, definition.aircraftParameters.DefaultFuelLevel, false);
             }
             return entry;
         }
 
-        private static void Add(FactionHQ hq, Entry entry, string id, Loadout loadout, float fuel)
+        private static void Add(
+            FactionHQ hq, Entry entry, string id, Loadout loadout, float fuel, bool disabled)
         {
             if (!loadout.AllowedByHQ(entry.Weapons, hq))
                 return;
             var mounts = MountsOf(loadout);
             var can = AirRules.Capability(mounts);
-            if (!AirRules.Usable(mounts) || (can & AirCapability.Nuclear) != 0)
+            if (!AirRules.Usable(mounts) || (can & AirCapability.Nuclear) != 0 || !AirRules.Accepts(disabled, can))
                 return;
             entry.Loadouts[id] = new Armament { Id = id, Can = can, Loadout = loadout, Fuel = fuel };
         }

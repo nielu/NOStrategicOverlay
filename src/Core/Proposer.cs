@@ -247,6 +247,9 @@ namespace NOStrategicOverlay.Core
                 .ToList();
             Action<string, Contact, List<Contact>> add = (name, seed, group) =>
             {
+                // A truck that was once of this group is a target of its own, under this name.
+                while (found.Any(f => f.Supply && f.TargetId == name))
+                    name += NameSuffix;
                 seen[name] = new HashSet<string>(group.Select(c => c.Id));
                 if (covered(seed.Position))
                     return;
@@ -295,12 +298,16 @@ namespace NOStrategicOverlay.Core
                 : situation.Options.FactoryValue;
         }
 
-        /// <summary>Enemy depots, dumps and supply trucks, those side by side as one target.</summary>
+        /// <summary>
+        /// Enemy depots and dumps, those side by side as one target, and supply trucks, each on its own so
+        /// that one driving off takes nothing with it.
+        /// </summary>
         private static List<Candidate> SupplyNodes(
             Situation situation, ICollection<string> threats, Func<MapPoint, bool> covered,
             Dictionary<string, HashSet<string>> names)
         {
             var found = new List<Candidate>();
+            var trucks = new List<Candidate>();
             if (!situation.Input.Supply)
                 return found;
             var radius = situation.Input.Intel.SiteRadius;
@@ -313,7 +320,8 @@ namespace NOStrategicOverlay.Core
                 // A truck seen too long ago could be anywhere.
                 if (!contact.Static && confidence < 0.5f)
                     continue;
-                var beside = found.FirstOrDefault(c => Situation.Distance(c.Position, contact.Position) <= radius);
+                var beside = contact.Static
+                    ? found.FirstOrDefault(c => Situation.Distance(c.Position, contact.Position) <= radius) : null;
                 if (beside != null)
                 {
                     beside.Members.Add(contact.Id);
@@ -326,9 +334,10 @@ namespace NOStrategicOverlay.Core
                     0.5f + 0.5f * confidence);
                 node.Members.Add(contact.Id);
                 node.Supply = true;
-                found.Add(node);
+                (contact.Static ? found : trucks).Add(node);
             }
             Name(found, names);
+            found.AddRange(trucks);
             return found;
         }
 

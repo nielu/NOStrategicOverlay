@@ -137,7 +137,10 @@ namespace NOStrategicOverlay.Core
             coming.Add(new Coming
             {
                 Hangar = hangar, Since = now,
-                Unit = new AirUnit { Id = "coming:" + ++started, Can = can, Position = at, SpawnedFor = spawn.MissionKey }
+                Unit = new AirUnit
+                {
+                    Id = "coming:" + ++started, Can = can, Position = at, SpawnedFor = spawn.MissionKey, Coming = true
+                }
             });
             last.Add(coming[coming.Count - 1].Unit);
         }

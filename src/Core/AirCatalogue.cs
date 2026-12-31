@@ -139,6 +139,8 @@ namespace NOStrategicOverlay.Core
         public bool Spent;
         /// <summary>The MissionKey of the spawn it came from, or null.</summary>
         public string SpawnedFor;
+        /// <summary>Spawned and not yet there: its Id will change.</summary>
+        public bool Coming;
     }
 
     /// <summary>The air force a side may direct.</summary>

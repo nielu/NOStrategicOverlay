@@ -64,6 +64,8 @@ namespace NOStrategicOverlay.Core
             public float Targets = 1f;
             /// <summary>SupplyValue: the worth of enemy depots, dumps and supply trucks.</summary>
             public float Supplies = 1f;
+            /// <summary>RaidsBeforeBases.</summary>
+            public bool Raids;
             /// <summary>DefendSupplyValue: the worth of our own.</summary>
             public float OwnSupplies = 1f;
             /// <summary>More supply and repair aircraft, and how long waiting before one.</summary>
@@ -109,7 +111,7 @@ namespace NOStrategicOverlay.Core
                         Margin = 1.05f, Recon = 1.3f, Targets = 1.5f, UnderAir = 0.85f, Aircraft = 1
                     };
                 case PersonalityKind.Raider:
-                    return new Lean { Targets = 3f, Supplies = 4f, Exposure = 0.6f, Defend = 0.9f, PerGarrison = 1.4f };
+                    return new Lean { Targets = 3f, Supplies = 4f, Raids = true, Exposure = 0.6f, Defend = 0.9f, PerGarrison = 1.4f };
                 case PersonalityKind.Fortress:
                     return new Lean
                     {
@@ -158,6 +160,7 @@ namespace NOStrategicOverlay.Core
             leaned.ConvoyValue *= lean.Targets;
             leaned.SupplyValue *= lean.Supplies;
             leaned.DefendSupplyValue *= lean.OwnSupplies;
+            leaned.RaidsBeforeBases |= lean.Raids;
             leaned.SupportFlights += lean.SupportFlights;
             leaned.SupportFlightDelay *= lean.SupportDelay;
             leaned.AirDefencePenalty *= lean.UnderAir;

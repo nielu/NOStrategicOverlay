@@ -234,12 +234,20 @@ namespace NOStrategicOverlay.Core
         public int MaxSupport = 2;
         /// <summary>An enemy depot, dump or supply truck; a factory is worth at least this too.</summary>
         public float SupplyValue = 0.1f;
+        /// <summary>A supply node is attacked even while a base no goal names could be taken.</summary>
+        public bool RaidsBeforeBases;
         /// <summary>Our own depot, dump or factory under threat.</summary>
         public float DefendSupplyValue = 0.1f;
         /// <summary>Supply and repair aircraft up at once.</summary>
         public int SupportFlights = 1;
         /// <summary>This long waiting before an aircraft is put up for it.</summary>
         public float SupportFlightDelay = 90f;
+        /// <summary>
+        /// After one has gone up for a need the next waits this long, and one up longer no longer counts.
+        /// </summary>
+        public float SupportCooldown = 600f;
+        /// <summary>A side with a smaller AI aircraft limit than this has one support aircraft at most.</summary>
+        public int SupportManyFrom = 5;
         /// <summary>Rearm and repair jobs go to the top of the task list, under the defences.</summary>
         public bool SupportFirst;
         public float GatherRadius = 1500f;

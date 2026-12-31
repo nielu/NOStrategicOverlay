@@ -110,6 +110,15 @@ namespace NOStrategicOverlay.Core
             return can;
         }
 
+        /// <summary>
+        /// Whether a loadout of the game's standard ones may be put up. One the game has switched off only if
+        /// it rearms vehicles: all such are, and without them nothing could.
+        /// </summary>
+        public static bool Accepts(bool disabled, AirCapability can)
+        {
+            return !disabled || (can & AirCapability.Supply) != 0;
+        }
+
         /// <summary>False for drones and for cargo that nothing here has a use for.</summary>
         public static bool Usable(IEnumerable<MountFacts> mounts)
         {
