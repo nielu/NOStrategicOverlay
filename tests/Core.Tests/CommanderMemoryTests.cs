@@ -214,7 +214,7 @@ namespace NOStrategicOverlay.Core.Tests
         }
 
         [Fact]
-        public void LostScout_IsNotReplacedAtOnce()
+        public void LostScout_IsNotReplacedAtOnce_ButTheReconStands()
         {
             var world = World();
             world.Capture("near", 0.5f);
@@ -223,9 +223,15 @@ namespace NOStrategicOverlay.Core.Tests
             world.Units.RemoveAll(u => u.Id == scout);
             var plan = world.Tick(45f);
 
-            Assert.Empty(plan.Operations);
-            Assert.Contains("lost", plan.Decisions.Single(d => d.Kind == OperationKind.Recon).Reason);
-            Assert.Single(world.Tick(46f + world.Options.Cooldown).Operations);
+            // Aircraft and players can still look: only the vehicle is held back.
+            var recon = Assert.Single(plan.Operations);
+            Assert.Empty(recon.Units);
+            var decision = plan.Decisions.Single(d => d.Kind == OperationKind.Recon);
+            Assert.False(decision.GivenUp);
+            Assert.Contains("lost", decision.Reason);
+            Assert.Empty(world.Tick(90f).Operations.Single().Units);
+            // Counted from the loss, not from the last tick without a vehicle.
+            Assert.Single(world.Tick(46f + world.Options.Cooldown).Operations.Single().Units);
         }
 
         [Fact]

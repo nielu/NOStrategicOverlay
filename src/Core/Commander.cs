@@ -42,6 +42,8 @@ namespace NOStrategicOverlay.Core
         /// <summary>The operation, or garrison, each vehicle was on.</summary>
         private Dictionary<string, string> assigned = new Dictionary<string, string>();
         private readonly Dictionary<string, float> givenUp = new Dictionary<string, float>();
+        /// <summary>When the scout to each place was last lost: no other vehicle goes for a while.</summary>
+        private readonly Dictionary<string, float> scoutLost = new Dictionary<string, float>();
         /// <summary>The main attack of the last tick, or null.</summary>
         private Running current;
         /// <summary>A main attack waiting for the vehicles that defences have taken, or null.</summary>
@@ -155,7 +157,8 @@ namespace NOStrategicOverlay.Core
         {
             var drives = new Dictionary<string, float>();
             var timed = winner == null ? recons : recons.Concat(new[] { winner }).ToList();
-            foreach (var candidate in timed.Where(c => plan.Operations.Any(o => o.Key == c.Key)))
+            foreach (var candidate in timed.Where(c => plan.Operations.Any(
+                o => o.Key == c.Key && (o.Kind != OperationKind.Recon || o.Units.Count > 0))))
             {
                 float seconds;
                 drives[candidate.Key] = drive.TryGetValue(candidate.Key, out seconds) ? seconds : candidate.Eta;
@@ -595,24 +598,56 @@ namespace NOStrategicOverlay.Core
 
         private List<Operation> Scout(Situation situation, Plan plan, List<Candidate> recons, List<OwnUnit> pool)
         {
+            var now = situation.Input.Now;
+            var held = new List<Candidate>();
             foreach (var recon in recons)
             {
-                if (since.ContainsKey(recon.Key) && !situation.Units.Any(u => On(u, recon.Key)))
-                    GiveUp(recon, situation.Input.Now, "given up: the scout was lost");
-                else if (!Stale(situation, recon, options.MaxReconSeconds))
+                if (assigned.ContainsValue(recon.Key) && !situation.Units.Any(u => On(u, recon.Key)))
+                    scoutLost[recon.Key] = now;
+                if (Stale(situation, recon, options.MaxReconSeconds))
+                    continue;
+                float at;
+                if (scoutLost.TryGetValue(recon.Key, out at) && now - at < options.Cooldown)
+                {
+                    recon.Score = new Score
+                    {
+                        Value = recon.Value, Odds = 1f, Information = 1f, Travel = 1f, Exposure = 1f,
+                        AirDefence = 1f, Cost = 0.5f
+                    };
+                    held.Add(recon);
+                }
+                else
+                {
                     Scoring.Recon(situation, recon, pool, Weight(recon.Key));
+                }
             }
 
+            // The place still needs looking at: it stays, with nobody on it, for aircraft and players. It comes
+            // first, so that an aircraft stands in for the lost vehicle.
             var operations = new List<Operation>();
-            var ranked = Ranked(recons)
+            foreach (var recon in Ranked(held))
+            {
+                var operation = Build(situation, recon, new Force());
+                // Its time limit starts again when a vehicle goes, over that vehicle's own drive.
+                operation.Since = now;
+                drive.Remove(recon.Key);
+                operations.Add(operation);
+                Record(plan, recon, Verdict.Chosen, "the scout was lost: no vehicle for now");
+            }
+
+            var ranked = Ranked(recons.Except(held))
                 .OrderByDescending(r => r.Score.Total * (since.ContainsKey(r.Key) ? options.KeepMargin : 1f));
+            var vehicles = 0;
             foreach (var recon in ranked)
             {
                 var force = new Force();
-                var sent = operations.Count < options.MaxRecon
+                var sent = vehicles < options.MaxRecon
                     && Allocation.Scout(force, pool, recon.Position, situation.Input.Distances, Weight(recon.Key));
                 if (sent)
+                {
+                    vehicles++;
                     operations.Add(Build(situation, recon, force));
+                }
                 Record(plan, recon, sent ? Verdict.Chosen : Verdict.Lost,
                     sent ? "scouting" : "other recon first or no vehicle left");
             }
