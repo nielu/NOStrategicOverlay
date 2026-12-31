@@ -1,10 +1,12 @@
 # NOStrategicOverlay
 
-A BepInEx 5 mod for Nuclear Option that draws the strategic state of each site on the full-screen map.
-As host it also orders idle ground vehicles (`[Commander] GiveOrders`, on by default) and pays task rewards.
+A BepInEx 5 mod for Nuclear Option. It draws the strategic state of each site on the full-screen map and, on the
+host, runs an AI commander for each side that plans a campaign from the mission's objectives, puts up tasks for
+players, pays for them, and directs idle ground vehicles and AI aircraft.
 
-**Version 0.1.0. Not verified in game yet.** The text and layout rules have unit tests and the plugin
-compiles against the game, but nothing has been run inside it.
+The commander, its personalities and its tasks are described in [docs/wiki.md](docs/wiki.md).
+
+**Version 0.1.0.**
 
 ## What it shows
 
@@ -70,24 +72,28 @@ With `ObjectiveTab = true` the OBJ tab of the map screen gains:
 
 - the airbase name after the grid position of an objective row, such as `Ic75 Karst Airbase`
   (foreign carriers are not named),
+- a **Command** section with the commander's stance and tasks (see AI commander),
 - a **Logistics** section below the objectives with the friendly `DEFEND`, `REPAIR` and `REARM xN`
   requests, the site and its distance (`-` without an aircraft). Sorted in that order, then by distance,
   or by name. Click a row to centre the map on the site, click the header to collapse the section.
   At most 10 rows, then `+N more`. It is hidden when there is nothing to do, and works with the
   labels switched off.
 
-## Command (advisor)
+## AI commander
 
 It runs on the host. A commander for each side reads the mission, what its side has spotted and its own
-units, and makes a plan about every `TickSeconds`. The plan becomes a task board for the side's players,
-and both sides' idle vehicles carry it out (see Ground orders).
+units, and makes a plan about every `TickSeconds`. The plan becomes a task board for the side's players, and
+both sides' idle vehicles and AI aircraft carry it out.
 
+- **Personality:** each side's commander has one, drawn at random unless chosen in the mission setup
+  (`Customize`, the faction tab, the dropdown under the faction one).
+- **Tasks:** the OBJ tab's **Command** section lists up to 8 with type, target, phase, claim count and distance.
+  Click a row to mark the target, its `[ ]` box to claim it or give it up; click the header to collapse it. A
+  claim lasts 10 minutes and ends when you are shot down or leave. Finished tasks pay XP and money.
+- **CMD:** the `CMD` button under `MIS` at the side of the map shows your commander's personality, stance,
+  intent, what it is doing now and what it has in mind next.
 - **Multiplayer:** players with the mod read the host's board; a host or client without it is left as it
   was (the host's `/nso` command is listed in `/help`).
-- **OBJ tab:** a **Command** section above Logistics with the stance (`ATTACK`, `HOLD`, `REBUILD`) and
-  up to 8 tasks: type, target, phase n of m, claim count and distance. Click a row to mark the target, its
-  `[ ]` box to claim it or give it up; click the header to collapse it. A claim lasts 10 minutes and ends
-  when you are shot down or leave. Tasks are not yet completed or rewarded.
 - **DEAD:** destroy the air defences that cover a target before attacking it. Vehicles with a gun but a
   low anti-air rating (tanks, IFVs) are not air defences. Air defences side by side are one target, which
   is finished before another is started; after half an hour of one after another, plus the drive, the
@@ -97,6 +103,7 @@ and both sides' idle vehicles carry it out (see Ground orders).
 - **Map:** a teal chip on the target's tag, and a tag of its own for an assembly point or a target away
   from any site. Rearm and repair have no extra chip.
 - **Which side:** your own. With `RevealAllWhenHost = true` both, the other one prefixed with its name.
+- **Tacview:** when you host, the game's recording also shows what each commander meant to do.
 - **Log:** `[advisor]` lines with each side's plan, every candidate and its score parts, written when
   the plan changes. The log always holds **both** sides' plans. F11 writes the current plan of the
   shown sides.
@@ -142,13 +149,17 @@ With `[Commander] GiveOrders = true` the host's commanders order idle ground veh
 | `RefreshSeconds` | `2` | Seconds between data refreshes while the map is open (at least 0.5) |
 | `ClusterDistance` | `1500` | Factories and waiting units closer than this (metres) share a tag |
 | `RevealAllWhenHost` | `false` | Show enemy details; has an effect only when you are the host |
-| `ObjectiveTab` | `true` | Airbase names and the Logistics section in the OBJ tab |
+| `ObjectiveTab` | `true` | Airbase names, the Command and Logistics sections in the OBJ tab, and the `CMD` button |
 | `MinMapZoom` | `0.5` | How far the full map zooms out, 0.2 to 1 (the game's own limit is 1) |
 | `Enabled` (section `Advisor`) | `true` | As host: the commander, its task board and its log lines |
 | `TickSeconds` (section `Advisor`) | `45` | Seconds between plans, 10 to 600 |
 | `GiveOrders` (section `Commander`) | `true` | As host: order idle ground vehicles of both sides |
 | `DirectAircraft` (section `Commander`) | `true` | As host: choose which AI aircraft the game puts up for both sides, within its limits, and send them on their missions |
 | `Tacview` (section `Commander`) | `true` | As host: write the commanders' intent into the game's Tacview recording |
+| `BoscaliPersonality`, `PrimevaPersonality` (section `Commander`) | `Random` | That side's commander; also set in the mission setup, applied at mission start |
+| `Enabled` (section `Tasks`) | `true` | As host: put up tasks and pay for finished ones |
+| `RewardMultiplier` (section `Tasks`) | `1` | Scales every task's reward, 0 to 10 |
+| `<Type>Reward` (section `Tasks`) | varies | Size of one task type's reward, 0 to 20 |
 | `HideGameBasePopup` | `true` | Hides the game's hover popup over bases while the labels are on. It is the only place that lists hangars by type: press F10 until the labels are off to see it |
 | `RegionalZoom` | `10` | Zoom from which tags carry words and numbers, in map units per kilometre |
 | `NearZoom` | `40` | Zoom from which cards open, in the same unit |
@@ -174,8 +185,7 @@ game's limit and a warning is logged.
 
 ## Order experiment
 
-A temporary test harness, off by default (`[Experiment] Enabled`), that orders selected units with F8.
-It is the one part of the mod that changes the game.
+A debug tool, off by default (`[Experiment] Enabled`), that orders selected units with F8.
 
 ## Build and deploy
 
@@ -211,60 +221,3 @@ Delete `BepInEx/plugins/NOStrategicOverlay.dll` and, if you like,
 - Countdowns advance at each data refresh.
 - The game hides airbase icons when the map is opened in flight; the mod's icons and capture rings do
   the same. Tags stay.
-
-## In-game checklist
-
-Not verified in game yet. Check at your own resolution and, if you can, at 1920x1080.
-
-- [ ] Tags appear on the full map, not on the minimap, above the airbase icons and below the tooltip.
-- [ ] Text is sharp and readable; the log's `Map view:` line has a plausible `pixelsPerUnit`
-      (screen height / 1080).
-- [ ] Everything stays with its site while panning and zooming; icons stay clickable.
-- [ ] Enemy and neutral icons match the game's friendly ones in size; disabled bases have none.
-- [ ] The map's airbase icon option hides the mod's icons too.
-- [ ] With the map opened in flight, no airbase icons or rings show, the mod's included; tags stay.
-- [ ] Far, Regional and Near appear at comfortable zoom levels (tune `RegionalZoom`, `NearZoom`).
-- [ ] Airbase names stay visible from Regional on; crowded tags fold and do not flicker.
-- [ ] Tags keep clear of mission objective markers and their texts.
-- [ ] Chip icons, rounded plates and the health bars look right; `×` and `·` render.
-- [ ] Idle enemy bases show only icon and name.
-- [ ] During a capture: ring on the icon, `DEFEND` blinking or `CAPTURE` filling.
-- [ ] `REARM` appears when a ground unit runs out of ammo; field and factory sites have a grid
-      reference that matches the game's grid.
-- [ ] A capture objective adds a gold chip and replaces `CAPTURE`.
-- [ ] Cards show gauges and the delivery board without overlapping text; countdowns run.
-- [ ] F10 cycles full, compact and off; off removes the mod's icons.
-- [ ] F11 writes the dump, with a `map view` line, to `BepInEx/LogOutput.log`.
-- [ ] The overlay is still right after a second mission without restarting the game.
-- [ ] No frame drops while zooming, and no errors in the log.
-- [ ] An enemy carrier is drawn faded where your side last saw it.
-- [ ] Disabled bases have no tag, and factories on them show as factory sites.
-- [ ] OBJ tab rows at an airbase show the grid position and the name on one line, columns aligned.
-- [ ] The Logistics section sits below the objectives, scrolls with them, and matches the theme.
-- [ ] Clicking a Logistics row centres the map; the header collapses and expands it.
-- [ ] Distances show `-` as spectator and update in an aircraft.
-- [ ] Objective rows still expand, collapse and centre the map.
-- [ ] On a multiplayer client, objective chips and percentages match the OBJ tab.
-- [ ] With `ObjectiveTab = false` the OBJ tab is the game's own.
-- [ ] Hovering a base shows no game popup while the labels are on, and shows it again with the labels off.
-- [ ] The map zooms out past the game's limit, the log says `Map zoom-out limit set`, and panning
-      and clicking still work when zoomed out.
-
-Advisor, as host:
-
-- [ ] Within about 10 s of the mission start the log has `[advisor] commander for ...` for both sides,
-      `[advisor] time ...` lines for each step and a plan for each side.
-- [ ] No `[advisor] ... failed` lines.
-- [ ] The Command section sits above Logistics, stays there, scrolls with the tab and collapses.
-- [ ] Target names and grid references are right; clicking a row marks the target.
-- [ ] Chips are on the targets' tags; an assembly point has its own tag.
-- [ ] Only your side is shown; with `RevealAllWhenHost` both are.
-- [ ] No hitch every 45 s; `[advisor] time` lines appear again only for steps over 30 ms.
-- [ ] After a second mission, or after changing side, no old targets are left.
-- [ ] With `GiveOrders = false` vehicles behave as without the mod.
-- [ ] Idle vehicles gather, attack and defend as the Command section says; unused ones return to a base.
-- [ ] A player's order to such a vehicle holds; hold position holds; Ctrl+F8 and F8 still work.
-- [ ] Turning `GiveOrders` off in a running mission sends vehicles back to the game's own behaviour.
-- [ ] No hitch while orders go out.
-- [ ] On a multiplayer client: no Command section, no teal chips, no errors, and no `[advisor]` lines
-      but one `[advisor] no plan` line for each F11.

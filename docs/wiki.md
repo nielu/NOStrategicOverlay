@@ -1,8 +1,5 @@
 # AI Commander: short guide
 
-> Draft. The map overlay, the advisor and recon have been played. Multiplayer, rewards, ground orders and
-> everything involving aircraft (including SEAD and the nuclear strike) are **not yet proven in game**.
-
 ## The basics
 
 Each side has its own AI commander. Both run on the host, with or without players.
