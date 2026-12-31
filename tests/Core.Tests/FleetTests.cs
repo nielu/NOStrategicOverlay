@@ -299,5 +299,191 @@ namespace NOStrategicOverlay.Core.Tests
             orders.Replaced("a");
             Assert.Equal(ReleaseReason.Overridden, orders.Check(1f, read).Single().Reason);
         }
+
+        /// <summary>
+        /// A spit of land along x = -30000, up to z = 20000: nothing sails straight across it.
+        /// </summary>
+        private void Spit()
+        {
+            picture.Route = (id, from, to) =>
+            {
+                if (to.X >= -500f)
+                    return false;
+                if ((from.X + 30000f) * (to.X + 30000f) > 0f)
+                    return true;
+                var share = (-30000f - from.X) / (to.X - from.X);
+                return from.Z + (to.Z - from.Z) * share > 20000f;
+            };
+        }
+
+        [Fact]
+        public void SailsRoundLandByTurningPoints_EveryLegClear()
+        {
+            var ship = Frigate("a", -60000f);
+            picture.Attack = Coast;
+            Spit();
+            var fleet = Of();
+            var station = fleet.Plan(picture).Single();
+            var course = fleet.Course("a", ship.Position, station.At);
+            Assert.True(course.Count > 1);
+            Assert.True(course.Count < 8);
+            Assert.Equal(station.At.X, course[course.Count - 1].X);
+            Assert.Equal(station.At.Z, course[course.Count - 1].Z);
+            var from = ship.Position;
+            foreach (var point in course)
+            {
+                Assert.True(picture.Route("a", from, point));
+                Assert.True(picture.Water("a", point));
+                from = point;
+            }
+        }
+
+        [Fact]
+        public void AClearStraightCourseHasNoTurningPoints()
+        {
+            var ship = Frigate("a", -60000f);
+            picture.Attack = Coast;
+            var fleet = Of();
+            var station = fleet.Plan(picture).Single();
+            Assert.Single(fleet.Course("a", ship.Position, station.At));
+        }
+
+        [Fact]
+        public void TurningPointsKeepOutOfAStrongerShipsReach()
+        {
+            var ship = Frigate("a", -60000f);
+            picture.Attack = Coast;
+            Spit();
+            // On the near way round the end of the spit.
+            Enemy(-30000f, 24000f, 1350f, 6000f);
+            var fleet = new Fleet(new PlannerOptions { ShipChecks = 100000 });
+            var station = fleet.Plan(picture).Single();
+            var from = ship.Position;
+            foreach (var point in fleet.Course("a", from, station.At))
+            {
+                for (var i = 0; i <= 100; i++)
+                {
+                    var on = new MapPoint(
+                        from.X + (point.X - from.X) * i / 100f, from.Z + (point.Z - from.Z) * i / 100f);
+                    Assert.True(Distance(on, new MapPoint(-30000f, 24000f)) > 7000f);
+                }
+                from = point;
+            }
+        }
+
+        [Fact]
+        public void TheSearchForAWayIsSpreadOverSeveralPlans()
+        {
+            Frigate("a", -60000f);
+            picture.Attack = Coast;
+            Spit();
+            var options = new PlannerOptions { ShipChecks = 100 };
+            var fleet = new Fleet(options);
+            Assert.Empty(fleet.Plan(picture));
+            var plans = 1;
+            while (fleet.Plan(picture).Count == 0 && plans < 100)
+                plans++;
+            Assert.InRange(plans, 1, 99);
+        }
+
+        [Fact]
+        public void WhatWasLookedAtIsNotLookedAtAgain()
+        {
+            Frigate("a", -60000f);
+            picture.Attack = Coast;
+            var asked = 0;
+            // No way anywhere: the whole sea round the ship is searched.
+            picture.Route = (id, from, to) =>
+            {
+                asked++;
+                return Math.Abs(to.X) < 70000f && Math.Abs(to.Z) < 10000f && to.X < -40000f;
+            };
+            var fleet = new Fleet(new PlannerOptions { ShipChecks = 100000 });
+            fleet.Plan(picture);
+            var first = asked;
+            asked = 0;
+            fleet.Plan(picture);
+            Assert.True(asked < first / 2, asked + " of " + first);
+        }
+
+        [Fact]
+        public void GunsThatCannotSeeAPointDoNotBarIt()
+        {
+            Frigate("a", -60000f);
+            picture.Attack = Coast;
+            var free = Of().Plan(picture).Single().At;
+            Enemy(free.X, free.Z, 2f, 3000f, false);
+            picture.Sight = (threat, point) => false;
+            var station = Of().Plan(picture).Single().At;
+            Assert.Equal(free.X, station.X);
+            Assert.Equal(free.Z, station.Z);
+        }
+
+        [Fact]
+        public void ReachingATurningPointIsProgress_ThoughItLeadsAway()
+        {
+            var orders = new GroundOrders(Fleet.Orders());
+            var state = new UnitState { Position = new MapPoint(-30000f, 0f), Free = true };
+            Func<string, UnitState?> read = id => state;
+            var to = new MapPoint(-13000f, 0f);
+            var turn = new MapPoint(-30000f, 20000f);
+            orders.Want(new Dictionary<string, MapPoint> { { "a", to } });
+            orders.Next(0f, read);
+            orders.Issued("a", 0f, to, turn, state);
+            state.Position = new MapPoint(-30000f, 10000f);
+            Assert.Empty(orders.Check(200f, read));
+            state.Position = turn;
+            orders.Leg("a", 300f, to, state);
+            Assert.Empty(orders.Check(500f, read));
+            Assert.Equal(ReleaseReason.Stuck, orders.Check(600f, read).Single().Reason);
+        }
+
+        private readonly CommandClaims claims = new CommandClaims();
+
+        [Fact]
+        public void AShipNobodyHasOrderedIsNotClaimed()
+        {
+            Assert.False(claims.Claimed("a", null, new MapPoint(0f, 0f), null, 600f));
+        }
+
+        [Fact]
+        public void APlayersOrderClaimsAShipForGood()
+        {
+            var order = new ShipCommand { Time = 10f, To = new MapPoint(5000f, 0f), Player = true };
+            Assert.True(claims.Claimed("a", order, new MapPoint(0f, 0f), null, 600f));
+            // There, and later someone else's order.
+            Assert.True(claims.Claimed("a", order, order.To, null, 600f));
+            var mission = new ShipCommand { Time = 400f, To = order.To };
+            Assert.True(claims.Claimed("a", mission, order.To, null, 600f));
+            Assert.True(claims.Claimed("a", null, order.To, null, 600f));
+        }
+
+        [Fact]
+        public void APlayersOrderSeenOnceIsRemembered()
+        {
+            claims.Ordered("a");
+            Assert.True(claims.Claimed("a", null, new MapPoint(0f, 0f), null, 600f));
+            Assert.False(claims.Claimed("b", null, new MapPoint(0f, 0f), null, 600f));
+        }
+
+        [Fact]
+        public void AnothersOrderClaimsAShipUntilItIsThere()
+        {
+            var order = new ShipCommand { Time = 10f, To = new MapPoint(5000f, 0f) };
+            Assert.True(claims.Claimed("a", order, new MapPoint(0f, 0f), null, 600f));
+            Assert.False(claims.Claimed("a", order, new MapPoint(4700f, 0f), null, 600f));
+            // It has been there; sailing off again does not bring the order back.
+            Assert.False(claims.Claimed("a", order, new MapPoint(0f, 0f), null, 600f));
+            var next = new ShipCommand { Time = 500f, To = order.To };
+            Assert.True(claims.Claimed("a", next, new MapPoint(0f, 0f), null, 600f));
+        }
+
+        [Fact]
+        public void OurOwnOrderClaimsNothing()
+        {
+            var ours = new MapPoint(5000f, 0f);
+            var order = new ShipCommand { Time = 10f, To = new MapPoint(5010f, 0f) };
+            Assert.False(claims.Claimed("a", order, new MapPoint(0f, 0f), ours, 600f));
+        }
     }
 }

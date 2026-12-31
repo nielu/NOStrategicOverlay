@@ -478,6 +478,21 @@ namespace NOStrategicOverlay.Core
             entry.Distance = Distance(state.Position, ordered);
         }
 
+        /// <summary>
+        /// A unit that goes by way of turning points has reached one: from here the next is what it is to get
+        /// nearer to, or to arrive at.
+        /// </summary>
+        public void Leg(string id, float now, MapPoint next, UnitState state)
+        {
+            Entry entry;
+            if (!entries.TryGetValue(id, out entry) || !entry.Held)
+                return;
+            entry.Ordered = next;
+            entry.ProgressAt = now;
+            entry.Mark = state.Position;
+            entry.Distance = Distance(state.Position, next);
+        }
+
         /// <summary>The game did not take the order, as on a bridge.</summary>
         public void Ignored(string id, float now)
         {
