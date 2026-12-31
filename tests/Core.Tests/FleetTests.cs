@@ -192,7 +192,7 @@ namespace NOStrategicOverlay.Core.Tests
         [Fact]
         public void TheRouteIsFromTheShipToTheStation()
         {
-            var ship = Frigate("a", -60000f);
+            var ship = Frigate("a", -40000f);
             picture.Attack = Coast;
             var asked = new List<MapPoint>();
             picture.Route = (id, from, to) =>
@@ -222,6 +222,7 @@ namespace NOStrategicOverlay.Core.Tests
             picture.Attack = Coast;
             var fleet = Of();
             var first = fleet.Plan(picture).Single().At;
+            ship.Ordered = first;
             ship.Position = new MapPoint(-35000f, 9000f);
             picture.Attack = new MapPoint(2000f, 1500f);
             var second = fleet.Plan(picture).Single().At;
@@ -322,9 +323,8 @@ namespace NOStrategicOverlay.Core.Tests
             var ship = Frigate("a", -60000f);
             picture.Attack = Coast;
             Spit();
-            var fleet = Of();
-            var station = fleet.Plan(picture).Single();
-            var course = fleet.Course("a", ship.Position, station.At);
+            var station = Of().Plan(picture).Single();
+            var course = station.Course;
             Assert.True(course.Count > 1);
             Assert.True(course.Count < 8);
             Assert.Equal(station.At.X, course[course.Count - 1].X);
@@ -341,11 +341,10 @@ namespace NOStrategicOverlay.Core.Tests
         [Fact]
         public void AClearStraightCourseHasNoTurningPoints()
         {
-            var ship = Frigate("a", -60000f);
+            var ship = Frigate("a", -40000f);
             picture.Attack = Coast;
-            var fleet = Of();
-            var station = fleet.Plan(picture).Single();
-            Assert.Single(fleet.Course("a", ship.Position, station.At));
+            var station = Of().Plan(picture).Single();
+            Assert.Single(station.Course);
         }
 
         [Fact]
@@ -356,10 +355,9 @@ namespace NOStrategicOverlay.Core.Tests
             Spit();
             // On the near way round the end of the spit.
             Enemy(-30000f, 24000f, 1350f, 6000f);
-            var fleet = new Fleet(new PlannerOptions { ShipChecks = 100000 });
-            var station = fleet.Plan(picture).Single();
+            var station = Of().Plan(picture).Single();
             var from = ship.Position;
-            foreach (var point in fleet.Course("a", from, station.At))
+            foreach (var point in station.Course)
             {
                 for (var i = 0; i <= 100; i++)
                 {
@@ -372,38 +370,116 @@ namespace NOStrategicOverlay.Core.Tests
         }
 
         [Fact]
-        public void TheSearchForAWayIsSpreadOverSeveralPlans()
+        public void APlanIsMadeInStepsThatEachStopWhenBusy()
         {
             Frigate("a", -60000f);
             picture.Attack = Coast;
             Spit();
-            var options = new PlannerOptions { ShipChecks = 100 };
-            var fleet = new Fleet(options);
-            Assert.Empty(fleet.Plan(picture));
-            var plans = 1;
-            while (fleet.Plan(picture).Count == 0 && plans < 100)
-                plans++;
-            Assert.InRange(plans, 1, 99);
+            var whole = Of().Plan(picture).Single();
+            var looks = 0;
+            var water = picture.Water;
+            var route = picture.Route;
+            picture.Water = (id, p) => { looks++; return water(id, p); };
+            picture.Route = (id, from, to) => { looks++; return route(id, from, to); };
+            var at = 0;
+            picture.Busy = () => looks - at >= 50;
+            var job = Of().Begin(picture);
+            var steps = 0;
+            while (!job.Done)
+            {
+                at = looks;
+                job.Step();
+                steps++;
+                Assert.True(looks - at <= 52, (looks - at) + " looks in one step");
+            }
+            Assert.True(steps > 3);
+            Assert.Equal(whole.At.X, job.Stations.Single().At.X);
+            Assert.Equal(whole.At.Z, job.Stations.Single().At.Z);
+        }
+
+        /// <summary>Eight ships shut in a bay, five places and an attack outside, sixty enemies.</summary>
+        private Func<int> ShutIn()
+        {
+            var looks = 0;
+            picture.Water = (id, p) => { looks++; return p.X < -500f; };
+            picture.Route = (id, from, to) =>
+            {
+                looks++;
+                return from.X < -40000f && to.X < -40000f && Math.Abs(to.Z) < 20000f && to.X > -80000f;
+            };
+            for (var i = 0; i < 8; i++)
+                Frigate("s" + i, -60000f, i * 1000f).Class = "frigate";
+            for (var i = 0; i < 5; i++)
+                picture.Defend.Add(new MapPoint(2000f, i * 8000f));
+            picture.Attack = new MapPoint(2000f, -20000f);
+            for (var i = 0; i < 60; i++)
+                Enemy(3000f + i % 6 * 2000f, i * 1000f - 30000f, 2f, 8000f, false);
+            return () => looks;
         }
 
         [Fact]
-        public void WhatWasLookedAtIsNotLookedAtAgain()
+        public void ThirtyPlansWithNoWayAnywhere_CostLittleMoreThanOne()
         {
-            Frigate("a", -60000f);
+            var looks = ShutIn();
+            var fleet = Of();
+            Assert.Empty(fleet.Plan(picture));
+            var work = fleet.Work;
+            var first = looks();
+            // Each ship searches the bay once, whatever the number of places it cannot get to.
+            Assert.True(work < 2000000, work + " work in the first plan");
+            Assert.True(first < 20000, first + " looks in the first plan");
+            for (var plan = 1; plan < 30; plan++)
+                Assert.Empty(fleet.Plan(picture));
+            Assert.True(fleet.Work - work < work, (fleet.Work - work) + " more work after " + work);
+            Assert.True(looks() - first < 100, (looks() - first) + " more looks after " + first);
+        }
+
+        [Fact]
+        public void NoWayIsLookedForAgainOnceTheEnemyHasChanged()
+        {
+            var looks = ShutIn();
+            var fleet = Of();
+            fleet.Plan(picture);
+            var work = fleet.Work;
+            fleet.Plan(picture);
+            var idle = fleet.Work - work;
+            Enemy(60000f, 60000f, 2f, 8000f, false);
+            work = fleet.Work;
+            fleet.Plan(picture);
+            Assert.True(fleet.Work - work > idle * 5, (fleet.Work - work) + " after " + idle);
+        }
+
+        [Fact]
+        public void ALongRunIsLookedAtInPieces_EachInAStepOfItsOwn()
+        {
+            var ship = Frigate("a", -120000f);
             picture.Attack = Coast;
-            var asked = 0;
-            // No way anywhere: the whole sea round the ship is searched.
+            var longest = 0f;
+            var looked = 0;
+            var route = picture.Route;
             picture.Route = (id, from, to) =>
             {
-                asked++;
-                return Math.Abs(to.X) < 70000f && Math.Abs(to.Z) < 10000f && to.X < -40000f;
+                looked++;
+                longest = Math.Max(longest, Distance(from, to));
+                return route(id, from, to);
             };
-            var fleet = new Fleet(new PlannerOptions { ShipChecks = 100000 });
-            fleet.Plan(picture);
-            var first = asked;
-            asked = 0;
-            fleet.Plan(picture);
-            Assert.True(asked < first / 2, asked + " of " + first);
+            picture.Busy = () => true;
+            var job = Of().Begin(picture);
+            while (!job.Done)
+            {
+                var before = looked;
+                job.Step();
+                Assert.True(looked - before <= 1);
+            }
+            var course = job.Stations.Single().Course;
+            Assert.True(longest <= 30001f, longest.ToString());
+            Assert.True(course.Count >= 4);
+            var at = ship.Position;
+            foreach (var point in course)
+            {
+                Assert.True(Distance(at, point) <= 30001f);
+                at = point;
+            }
         }
 
         [Fact]

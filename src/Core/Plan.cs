@@ -333,10 +333,6 @@ namespace NOStrategicOverlay.Core
         public float ShipLeg = 1500f;
         /// <summary>Between the places a warship may turn at on a way round land (metres).</summary>
         public float ShipGrid = 2000f;
-        /// <summary>
-        /// Looks at the water that one plan may spend on ways round land; the search goes on in the next.
-        /// </summary>
-        public int ShipChecks = 1500;
 
         public PlannerOptions Copy()
         {

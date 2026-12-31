@@ -15,6 +15,8 @@ namespace NOStrategicOverlay.Core
         public float Reach;
         /// <summary>Ships of one class can sail the same water; the id where there is no class.</summary>
         public string Class;
+        /// <summary>Where it is under order to now, or null. That station is kept while it will do.</summary>
+        public MapPoint? Ordered;
     }
 
     /// <summary>A destination a ship was given, as the game remembers it.</summary>
@@ -84,6 +86,8 @@ namespace NOStrategicOverlay.Core
         public Func<string, MapPoint, MapPoint, bool> Route;
         /// <summary>Whether the guns of an enemy ashore could be laid on a point; null if they always can.</summary>
         public Func<SeaThreat, MapPoint, bool> Sight;
+        /// <summary>Whether enough has been done for now, asked after each step; null if never.</summary>
+        public Func<bool> Busy;
     }
 
     /// <summary>Where one warship is to be.</summary>
@@ -93,13 +97,56 @@ namespace NOStrategicOverlay.Core
         public MapPoint At;
         public MapPoint Target;
         public bool Defending;
+        /// <summary>
+        /// The turning points from where the ship was and then the station itself; null for one it is under
+        /// order to already.
+        /// </summary>
+        public List<MapPoint> Course;
+    }
+
+    /// <summary>A plan of where warships go, made a little at a time.</summary>
+    public class FleetJob
+    {
+        private readonly Func<bool> busy;
+        private readonly IEnumerator<int> steps;
+        private readonly Action stepped;
+
+        internal FleetJob(Func<bool> busy, IEnumerator<int> steps, List<Station> stations, Action stepped)
+        {
+            this.busy = busy;
+            this.steps = steps;
+            this.stepped = stepped;
+            Stations = stations;
+        }
+
+        /// <summary>Complete once Done.</summary>
+        public List<Station> Stations { get; private set; }
+        public bool Done { get; private set; }
+
+        /// <summary>Carries on until the plan is made or the picture says it is busy. True once it is made.</summary>
+        public bool Step()
+        {
+            while (!Done)
+            {
+                if (!steps.MoveNext())
+                {
+                    Done = true;
+                    break;
+                }
+                stepped();
+                if (busy != null && busy())
+                    break;
+            }
+            return Done;
+        }
     }
 
     /// <summary>
     /// Where one side's idle warships go: one to each own place under threat that it can cover, the others to
     /// support the main attack, or else to the threatened places too. A ship without a station is left to
-    /// the game. Stations are reached over water, straight or by way of turning points on a grid. Keep one
-    /// per side and mission.
+    /// the game. Stations are reached over water, straight or by way of turning points on a grid. A plan is a
+    /// job of many small steps, so that it can be spread over frames. Keep one per side and mission, and
+    /// finish or drop one job before beginning the next.
     /// </summary>
     public class Fleet
     {
@@ -112,20 +159,45 @@ namespace NOStrategicOverlay.Core
         private const float Within = 0.95f;
         /// <summary>Between the points of a route that are checked for enemies (metres).</summary>
         private const float Sample = 500f;
-        /// <summary>Turning points tried in the search for one way.</summary>
+        /// <summary>
+        /// A longer straight run is looked at, and sailed, in pieces: one look costs casts by the metre
+        /// (metres).
+        /// </summary>
+        private const float Piece = 30000f;
+        /// <summary>Turning points tried from where one ship is.</summary>
         private const int MaxTurns = 3000;
         /// <summary>Looks remembered before they are all forgotten.</summary>
         private const int MaxSeen = 200000;
+        /// <summary>The squares that enemies are sorted into, so that only those near a point are asked.</summary>
+        private const float Square = 5000f;
+        /// <summary>
+        /// The enemy has changed when one is in another square of this size, or another is known (metres).
+        /// </summary>
+        private const float Changed = 10000f;
+        /// <summary>A ship this near to where no way was found from is not looked from again (metres).</summary>
+        private const float Moved = 3000f;
 
         private readonly PlannerOptions options;
-        private Dictionary<string, MapPoint> last = new Dictionary<string, MapPoint>();
         /// <summary>What was found where, kept as the ground does not change.</summary>
         private readonly Dictionary<Look, bool> seen = new Dictionary<Look, bool>();
-        private FleetPicture picture;
-        private List<SeaThreat> threats;
-        private int checks;
+        /// <summary>By ship and target: where the ship was when no way was found.</summary>
+        private readonly Dictionary<string, MapPoint> nowhere = new Dictionary<string, MapPoint>();
+        private HashSet<long> enemies = new HashSet<long>();
 
-        /// <summary>A place, or the way between two, as ships of one class find it.</summary>
+        // Of the job in hand.
+        private FleetPicture picture;
+        private readonly List<SeaThreat> threats = new List<SeaThreat>();
+        private readonly Dictionary<long, List<SeaThreat>> near = new Dictionary<long, List<SeaThreat>>();
+        private readonly Dictionary<string, Search> searches = new Dictionary<string, Search>();
+        private readonly Dictionary<string, HashSet<SeaThreat>> about =
+            new Dictionary<string, HashSet<SeaThreat>>();
+        private readonly Dictionary<Look, bool> safe = new Dictionary<Look, bool>();
+        private readonly Dictionary<string, string> strengths = new Dictionary<string, string>();
+
+        /// <summary>Steps taken and enemies asked about, ever: what planning has cost.</summary>
+        public long Work { get; private set; }
+
+        /// <summary>A place, or the way between two, as ships of one kind find it.</summary>
         private struct Look : IEquatable<Look>
         {
             private readonly string kind;
@@ -148,11 +220,39 @@ namespace NOStrategicOverlay.Core
 
             public override int GetHashCode()
             {
+                // Grid places are all multiples of one number, so they are mixed well apart.
                 unchecked
                 {
-                    return (((fromX * 397 ^ fromZ) * 397 ^ toX) * 397 ^ toZ) * 397 ^ kind.GetHashCode();
+                    var hash = kind.GetHashCode();
+                    hash = hash * 486187739 + fromX;
+                    hash = hash * 486187739 + fromZ;
+                    hash = hash * 486187739 + toX;
+                    hash = hash * 486187739 + toZ;
+                    return hash ^ (hash >> 15);
                 }
             }
+        }
+
+        /// <summary>
+        /// The turning points found so far from where one ship is, nearest by water first. It does not depend
+        /// on the target, so one search serves all of a plan's.
+        /// </summary>
+        private class Search
+        {
+            public readonly List<MapPoint> At = new List<MapPoint>();
+            public readonly List<float> Sailed = new List<float>();
+            public readonly List<int> Parent = new List<int>();
+            public readonly List<bool> Settled = new List<bool>();
+            public readonly Dictionary<long, int> Index = new Dictionary<long, int>();
+            public readonly SortedSet<Tuple<float, int>> Open = new SortedSet<Tuple<float, int>>();
+            public int Count;
+            public bool Begun;
+        }
+
+        private class Found
+        {
+            public List<MapPoint> Course;
+            public MapPoint? Kept;
         }
 
         public Fleet(PlannerOptions options)
@@ -176,27 +276,66 @@ namespace NOStrategicOverlay.Core
             };
         }
 
+        /// <summary>A plan made at once.</summary>
         public List<Station> Plan(FleetPicture picture)
         {
+            var job = Begin(picture);
+            while (!job.Step())
+            {
+            }
+            return job.Stations;
+        }
+
+        /// <summary>A plan to be made step by step. The picture must stay as it is until it is made.</summary>
+        public FleetJob Begin(FleetPicture picture)
+        {
+            var stations = new List<Station>();
+            return new FleetJob(picture.Busy, Run(picture, stations).GetEnumerator(), stations, () => Work++);
+        }
+
+        private IEnumerable<int> Run(FleetPicture picture, List<Station> stations)
+        {
             this.picture = picture;
-            checks = options.ShipChecks;
+            threats.Clear();
+            near.Clear();
+            searches.Clear();
+            about.Clear();
+            safe.Clear();
+            strengths.Clear();
             if (seen.Count > MaxSeen)
                 seen.Clear();
             var free = picture.Ships
                 .Where(s => s.Id != null && Sane.Point(s.Position) && Sane.Number(s.Power) && Sane.Number(s.Reach)
                     && s.Reach > 0f)
                 .OrderBy(s => s.Id, StringComparer.Ordinal).ToList();
-            threats = picture.Threats
-                .Where(t => Sane.Point(t.Position) && Sane.Number(t.Reach) && Sane.Number(t.Power) && t.Reach > 0f)
-                .ToList();
+            var known = new HashSet<long>();
+            foreach (var threat in picture.Threats)
+            {
+                if (!Sane.Point(threat.Position) || !Sane.Number(threat.Reach) || !Sane.Number(threat.Power)
+                    || threat.Reach <= 0f)
+                    continue;
+                threats.Add(threat);
+                Sort(threat);
+                known.Add(Key(Cell(threat.Position.X, Changed), Cell(threat.Position.Z, Changed)) * 2
+                    + (threat.Ship ? 1 : 0));
+                if (threats.Count % 25 == 0)
+                    yield return 0;
+            }
+            if (!known.SetEquals(enemies))
+            {
+                enemies = known;
+                nowhere.Clear();
+            }
             var places = picture.Defend.Where(Sane.Point).ToList();
-            var stations = new List<Station>();
 
             foreach (var place in places)
             {
                 foreach (var ship in free.OrderBy(s => Distance(s.Position, place)).ToList())
                 {
-                    if (!Add(stations, ship, place, true))
+                    var found = new Found();
+                    foreach (var step in Find(ship, place, stations, found))
+                        yield return step;
+                    if (!Add(stations, ship, place, true, found))
                         continue;
                     free.Remove(ship);
                     break;
@@ -204,84 +343,80 @@ namespace NOStrategicOverlay.Core
             }
             foreach (var ship in free)
             {
-                if (picture.Attack.HasValue && Sane.Point(picture.Attack.Value)
-                    && Add(stations, ship, picture.Attack.Value, false))
-                    continue;
+                var found = new Found();
+                if (picture.Attack.HasValue && Sane.Point(picture.Attack.Value))
+                {
+                    foreach (var step in Find(ship, picture.Attack.Value, stations, found))
+                        yield return step;
+                    if (Add(stations, ship, picture.Attack.Value, false, found))
+                        continue;
+                }
                 foreach (var place in places.OrderBy(p => Distance(ship.Position, p)))
                 {
-                    if (Add(stations, ship, place, true))
+                    foreach (var step in Find(ship, place, stations, found))
+                        yield return step;
+                    if (Add(stations, ship, place, true, found))
                         break;
                 }
             }
-            last = stations.ToDictionary(s => s.Id, s => s.At);
-            return stations.OrderBy(s => s.Id, StringComparer.Ordinal).ToList();
+            stations.Sort((a, b) => string.CompareOrdinal(a.Id, b.Id));
         }
 
-        /// <summary>
-        /// The way for a ship of the last plan from where it now is to a station: the turning points and the
-        /// station itself. Null if none is known. It is looked for in the water and among the enemies of that
-        /// plan.
-        /// </summary>
-        public List<MapPoint> Course(string id, MapPoint from, MapPoint to)
+        private static bool Add(List<Station> stations, Warship ship, MapPoint target, bool defending, Found found)
         {
-            var known = picture == null ? null : picture.Ships.FirstOrDefault(s => s.Id == id);
-            if (known == null || !Sane.Point(from) || !Sane.Point(to))
-                return null;
-            var ship = new Warship
-            {
-                Id = id, Class = known.Class, Position = from, Power = known.Power, Reach = known.Reach
-            };
-            if (Passes(ship, from, to) && picture.Route(id, from, to))
-                return new List<MapPoint> { to };
-            checks = MaxSeen;
-            var way = Way(ship, new List<MapPoint> { to });
-            if (way == null)
-                return null;
-
-            // Straight on past every turning point that is not needed.
-            var course = new List<MapPoint>();
-            var at = from;
-            for (var i = 0; i < way.Count; i++)
-            {
-                if (i + 1 < way.Count && Passes(ship, at, way[i + 1]) && picture.Route(id, at, way[i + 1]))
-                    continue;
-                course.Add(at = way[i]);
-            }
-            return course;
-        }
-
-        private bool Add(List<Station> stations, Warship ship, MapPoint target, bool defending)
-        {
-            var at = Find(ship, target, stations);
-            if (!at.HasValue)
+            if (found.Course == null && !found.Kept.HasValue)
                 return false;
-            stations.Add(new Station { Id = ship.Id, At = at.Value, Target = target, Defending = defending });
+            stations.Add(new Station
+            {
+                Id = ship.Id, At = found.Kept ?? found.Course[found.Course.Count - 1], Course = found.Course,
+                Target = target, Defending = defending
+            });
             return true;
         }
 
-        private MapPoint? Find(Warship ship, MapPoint target, List<Station> taken)
+        private IEnumerable<int> Find(Warship ship, MapPoint target, List<Station> taken, Found found)
         {
+            var sought = ship.Id + " " + Cell(target.X, 100f) + " " + Cell(target.Z, 100f);
+            MapPoint from;
+            if (nowhere.TryGetValue(sought, out from) && Distance(from, ship.Position) < Moved)
+            {
+                yield return 0;
+                yield break;
+            }
             var limit = ship.Reach * Within;
             var standoff = Math.Min(
                 Math.Min(ship.Reach * options.ShipStandoffShare, options.ShipStandoff) * options.ShipCaution,
                 limit);
-            var near = standoff * Nearest;
+            var closest = standoff * Nearest;
             var far = Math.Min(standoff * Farthest, limit);
+            // Whether another ship's station was in the way, which the next plan may not have.
+            var crowded = false;
             Func<MapPoint, bool> good = p =>
             {
                 var distance = Distance(p, target);
-                return distance >= near && distance <= far
-                    && !taken.Any(s => Distance(s.At, p) < options.ShipSpacing)
-                    && !threats.Any(t => Covers(t, ship, p))
-                    && picture.Water(ship.Id, p);
+                if (distance < closest || distance > far || Covered(ship, p, null))
+                    return false;
+                if (taken.Any(s => Distance(s.At, p) < options.ShipSpacing))
+                {
+                    crowded = true;
+                    return false;
+                }
+                return Open(ship, p);
             };
 
-            // Where it was sent, or where it is, if that will do.
-            MapPoint before;
-            if (last.TryGetValue(ship.Id, out before) && good(before))
-                return before;
+            // Where it is under order to, or where it is, if that will do.
+            if (ship.Ordered.HasValue && good(ship.Ordered.Value))
+            {
+                found.Kept = ship.Ordered;
+                yield return 0;
+                yield break;
+            }
             if (good(ship.Position))
-                return ship.Position;
+            {
+                found.Course = new List<MapPoint> { ship.Position };
+                yield return 0;
+                yield break;
+            }
 
             // The standoff itself first, then a bit farther and a bit nearer.
             var goals = new List<MapPoint>();
@@ -295,137 +430,331 @@ namespace NOStrategicOverlay.Core
                     .OrderBy(p => Distance(p, ship.Position));
                 foreach (var point in points)
                 {
-                    if (Distance(point, ship.Position) < options.ShipLeg || !good(point))
+                    var fits = Distance(point, ship.Position) >= options.ShipLeg && good(point);
+                    yield return 0;
+                    if (!fits)
                         continue;
-                    if (Passes(ship, ship.Position, point) && picture.Route(ship.Id, ship.Position, point))
-                        return point;
+                    var run = new List<MapPoint>();
+                    foreach (var step in Straight(ship, ship.Position, point, run))
+                        yield return step;
+                    if (run.Count > 0)
+                    {
+                        found.Course = run;
+                        yield break;
+                    }
                     goals.Add(point);
                 }
             }
+
             // None straight ahead: round the land to whichever is nearest by water.
-            var way = goals.Count == 0 ? null : Way(ship, goals);
-            return way == null ? (MapPoint?)null : way[way.Count - 1];
+            var way = new List<MapPoint>();
+            if (goals.Count > 0)
+            {
+                foreach (var step in Way(ship, goals, way))
+                    yield return step;
+            }
+            if (way.Count == 0)
+            {
+                if (!crowded)
+                    nowhere[sought] = ship.Position;
+                yield return 0;
+                yield break;
+            }
+
+            // Straight on past every turning point that is not needed.
+            var course = new List<MapPoint>();
+            var at = ship.Position;
+            for (var i = 0; i < way.Count; i++)
+            {
+                if (i + 1 < way.Count && Distance(at, way[i + 1]) <= Piece)
+                {
+                    var past = Leg(ship, at, way[i + 1]);
+                    yield return 0;
+                    if (past)
+                        continue;
+                }
+                course.Add(at = way[i]);
+            }
+            found.Course = course;
         }
 
         /// <summary>
-        /// Turning points on the grid and then one of the goals, each leg of it over water and clear of the
-        /// enemy, or null. The search is by the length sailed and what is left to sail (A*).
+        /// Puts into run the ends of the pieces of the straight way there, if every one can be sailed, a
+        /// piece a step; else nothing.
         /// </summary>
-        private List<MapPoint> Way(Warship ship, List<MapPoint> goals)
+        private IEnumerable<int> Straight(Warship ship, MapPoint from, MapPoint to, List<MapPoint> run)
+        {
+            var pieces = Math.Max(1, (int)Math.Ceiling(Distance(from, to) / Piece));
+            var at = from;
+            var ends = new List<MapPoint>();
+            for (var i = 1; i <= pieces; i++)
+            {
+                var share = (float)i / pieces;
+                var end = i == pieces ? to
+                    : new MapPoint(from.X + (to.X - from.X) * share, from.Z + (to.Z - from.Z) * share);
+                var clear = Leg(ship, at, end);
+                yield return 0;
+                if (!clear)
+                    yield break;
+                ends.Add(at = end);
+            }
+            run.AddRange(ends);
+        }
+
+        /// <summary>
+        /// Puts into way the turning points and then one of the goals, each leg of it over water and clear of
+        /// the enemy, or nothing. The turning points are searched nearest first (Dijkstra).
+        /// </summary>
+        private IEnumerable<int> Way(Warship ship, List<MapPoint> goals, List<MapPoint> way)
         {
             var step = options.ShipGrid;
-            var kind = ship.Class ?? ship.Id;
-            var open = new SortedSet<Tuple<float, int>>();
-            var turns = new List<MapPoint>();
-            var sailed = new List<float>();
-            var parent = new List<int>();
-            var index = new Dictionary<Tuple<int, int>, int>();
-            var done = new HashSet<int>();
-
-            Action<int, int, int> visit = (x, z, from) =>
+            Search search;
+            if (!searches.TryGetValue(ship.Id, out search))
+                searches.Add(ship.Id, search = new Search());
+            if (!search.Begun)
             {
-                var at = new MapPoint(x * step, z * step);
-                var origin = from < 0 ? ship.Position : turns[from];
-                var length = (from < 0 ? 0f : sailed[from]) + Distance(origin, at);
-                var key = Tuple.Create(x, z);
-                int known;
-                var listed = index.TryGetValue(key, out known);
-                if ((listed && (done.Contains(known) || sailed[known] <= length))
-                    || !Passes(ship, origin, at)
-                    || !Remembered(new Look(kind, at, at), () => picture.Water(ship.Id, at))
-                    // From the ship itself the way is new every time, and there are only a few such.
-                    || !(from < 0 ? picture.Route(ship.Id, origin, at)
-                        : Remembered(new Look(kind, origin, at), () => picture.Route(ship.Id, origin, at))))
-                    return;
-                var left = goals.Min(g => Distance(at, g));
-                if (listed)
-                    open.Remove(Tuple.Create(sailed[known] + left, known));
-                else
+                var centreX = Cell(ship.Position.X + step / 2f, step);
+                var centreZ = Cell(ship.Position.Z + step / 2f, step);
+                for (var x = -1; x <= 1; x++)
                 {
-                    known = turns.Count;
-                    index.Add(key, known);
-                    turns.Add(at);
-                    sailed.Add(0f);
-                    parent.Add(-1);
+                    for (var z = -1; z <= 1; z++)
+                    {
+                        Visit(search, ship, centreX + x, centreZ + z, -1);
+                        yield return 0;
+                    }
                 }
-                sailed[known] = length;
-                parent[known] = from;
-                open.Add(Tuple.Create(length + left, known));
-            };
+                search.Begun = true;
+            }
 
-            var centreX = (int)Math.Round(ship.Position.X / step);
-            var centreZ = (int)Math.Round(ship.Position.Z / step);
-            for (var x = -1; x <= 1; x++)
-                for (var z = -1; z <= 1; z++)
-                    visit(centreX + x, centreZ + z, -1);
-
-            // With nothing left to spend, the search still goes over what has been looked at.
-            while (open.Count > 0 && done.Count < MaxTurns)
+            // First from the turning points that an earlier target's search has been to.
+            var tried = new List<Tuple<float, int, MapPoint>>();
+            foreach (var goal in goals)
             {
-                var next = open.Min;
-                open.Remove(next);
+                var goalX = Cell(goal.X + step / 2f, step);
+                var goalZ = Cell(goal.Z + step / 2f, step);
+                for (var x = goalX - 2; x <= goalX + 2; x++)
+                {
+                    for (var z = goalZ - 2; z <= goalZ + 2; z++)
+                    {
+                        int node;
+                        if (search.Index.TryGetValue(Key(x, z), out node) && search.Settled[node]
+                            && Distance(search.At[node], goal) <= 2f * step)
+                        {
+                            tried.Add(Tuple.Create(
+                                search.Sailed[node] + Distance(search.At[node], goal), node, goal));
+                        }
+                    }
+                }
+            }
+            yield return 0;
+            foreach (var option in tried.OrderBy(t => t.Item1))
+            {
+                var arrives = Leg(ship, search.At[option.Item2], option.Item3);
+                if (arrives)
+                {
+                    Back(search, option.Item2, option.Item3, way);
+                    yield break;
+                }
+                yield return 0;
+            }
+
+            while (search.Open.Count > 0 && search.Count < MaxTurns)
+            {
+                var next = search.Open.Min;
+                search.Open.Remove(next);
                 var here = next.Item2;
-                done.Add(here);
-                var at = turns[here];
+                search.Settled[here] = true;
+                search.Count++;
+                var at = search.At[here];
+                var gridX = Cell(at.X + step / 2f, step);
+                var gridZ = Cell(at.Z + step / 2f, step);
+                // Its neighbours first: a later target must find them whether this one stops here or not.
+                for (var x = -1; x <= 1; x++)
+                {
+                    for (var z = -1; z <= 1; z++)
+                    {
+                        if (x == 0 && z == 0)
+                            continue;
+                        Visit(search, ship, gridX + x, gridZ + z, here);
+                        yield return 0;
+                    }
+                }
                 foreach (var goal in goals.Where(g => Distance(at, g) <= 2f * step).OrderBy(g => Distance(at, g)))
                 {
-                    if (!Passes(ship, at, goal)
-                        || !Remembered(new Look(kind, at, goal), () => picture.Route(ship.Id, at, goal)))
-                        continue;
-                    var way = new List<MapPoint> { goal };
-                    for (var i = here; i >= 0; i = parent[i])
-                        way.Add(turns[i]);
-                    way.Reverse();
-                    return way;
+                    if (Leg(ship, at, goal))
+                    {
+                        Back(search, here, goal, way);
+                        yield break;
+                    }
+                    yield return 0;
                 }
-                var gridX = (int)Math.Round(at.X / step);
-                var gridZ = (int)Math.Round(at.Z / step);
-                for (var x = -1; x <= 1; x++)
-                    for (var z = -1; z <= 1; z++)
-                        if (x != 0 || z != 0)
-                            visit(gridX + x, gridZ + z, here);
             }
-            return null;
         }
 
-        /// <summary>
-        /// What a place or a leg was found to be. A new one is looked at if the plan has a look left to spend,
-        /// and else counts as no way this time.
-        /// </summary>
-        private bool Remembered(Look key, Func<bool> look)
+        private static void Back(Search search, int node, MapPoint goal, List<MapPoint> way)
+        {
+            way.Add(goal);
+            for (var i = node; i >= 0; i = search.Parent[i])
+                way.Add(search.At[i]);
+            way.Reverse();
+        }
+
+        /// <summary>Lists a turning point, or a shorter way to one, if the leg to it can be sailed.</summary>
+        private void Visit(Search search, Warship ship, int x, int z, int from)
+        {
+            var step = options.ShipGrid;
+            var at = new MapPoint(x * step, z * step);
+            var origin = from < 0 ? ship.Position : search.At[from];
+            var length = (from < 0 ? 0f : search.Sailed[from]) + Distance(origin, at);
+            var key = Key(x, z);
+            int node;
+            var listed = search.Index.TryGetValue(key, out node);
+            if ((listed && (search.Settled[node] || search.Sailed[node] <= length)) || !Open(ship, at)
+                || !Leg(ship, origin, at))
+                return;
+            if (listed)
+                search.Open.Remove(Tuple.Create(search.Sailed[node], node));
+            else
+            {
+                node = search.At.Count;
+                search.Index.Add(key, node);
+                search.At.Add(at);
+                search.Sailed.Add(0f);
+                search.Parent.Add(-1);
+                search.Settled.Add(false);
+            }
+            search.Sailed[node] = length;
+            search.Parent[node] = from;
+            search.Open.Add(Tuple.Create(length, node));
+        }
+
+        /// <summary>A leg of a way, asked of the enemy once a plan for each strength of ship.</summary>
+        private bool Leg(Warship ship, MapPoint from, MapPoint to)
+        {
+            var clear = Passes(ship, from, to, About(ship));
+            return clear && Water(new Look(Kind(ship), from, to), () => picture.Route(ship.Id, from, to));
+        }
+
+        private bool Open(Warship ship, MapPoint at)
+        {
+            return Water(new Look(Kind(ship), at, at), () => picture.Water(ship.Id, at));
+        }
+
+        private static string Kind(Warship ship)
+        {
+            return ship.Class ?? ship.Id;
+        }
+
+        /// <summary>What a place or a leg was found to be, looked at once only.</summary>
+        private bool Water(Look key, Func<bool> look)
         {
             bool found;
-            if (seen.TryGetValue(key, out found))
-                return found;
-            if (checks <= 0)
-                return false;
-            checks--;
-            return seen[key] = look();
+            if (!seen.TryGetValue(key, out found))
+                seen[key] = found = look();
+            return found;
+        }
+
+        /// <summary>The enemies whose reach the ship is in already: no way is barred by those.</summary>
+        private HashSet<SeaThreat> About(Warship ship)
+        {
+            HashSet<SeaThreat> found;
+            if (!about.TryGetValue(ship.Id, out found))
+            {
+                found = new HashSet<SeaThreat>();
+                List<SeaThreat> list;
+                if (near.TryGetValue(Key(Cell(ship.Position.X, Square), Cell(ship.Position.Z, Square)), out list))
+                {
+                    foreach (var threat in list.Where(t => Covers(t, ship, ship.Position)))
+                        found.Add(threat);
+                }
+                about.Add(ship.Id, found);
+            }
+            return found;
         }
 
         /// <summary>Whether the straight way there enters no reach that the ship is not in already.</summary>
-        private bool Passes(Warship ship, MapPoint from, MapPoint to)
+        private bool Passes(Warship ship, MapPoint from, MapPoint to, HashSet<SeaThreat> already)
         {
-            var ahead = threats.Where(t => !Covers(t, ship, ship.Position)).ToList();
+            // Ships of one strength find the same legs barred, unless they start under different guns.
+            string strength;
+            if (!strengths.TryGetValue(ship.Id, out strength))
+                strengths.Add(ship.Id, strength = already.Count == 0 ? "p" + ship.Power : "s" + ship.Id);
+            var key = new Look(strength, from, to);
+            bool clear;
+            if (safe.TryGetValue(key, out clear))
+                return clear;
             var steps = (int)Math.Ceiling(Distance(from, to) / Sample);
-            for (var i = 1; i <= steps; i++)
+            clear = true;
+            for (var i = 1; i <= steps && clear; i++)
             {
                 var share = (float)i / steps;
                 var point = new MapPoint(from.X + (to.X - from.X) * share, from.Z + (to.Z - from.Z) * share);
-                if (ahead.Any(t => Covers(t, ship, point)))
-                    return false;
+                clear = !Covered(ship, point, already);
             }
-            return true;
+            safe[key] = clear;
+            return clear;
+        }
+
+        private bool Covered(Warship ship, MapPoint point, HashSet<SeaThreat> but)
+        {
+            List<SeaThreat> list;
+            if (!near.TryGetValue(Key(Cell(point.X, Square), Cell(point.Z, Square)), out list))
+                return false;
+            foreach (var threat in list)
+            {
+                if ((but == null || !but.Contains(threat)) && Covers(threat, ship, point))
+                    return true;
+            }
+            return false;
+        }
+
+        private float Radius(SeaThreat threat)
+        {
+            return Math.Min(threat.Reach, threat.Ship ? options.ShipSeaReach : options.ShipCoastReach)
+                + options.ShipMargin * options.ShipCaution;
+        }
+
+        private void Sort(SeaThreat threat)
+        {
+            var radius = Radius(threat);
+            var at = threat.Position;
+            for (var x = Cell(at.X - radius, Square); x <= Cell(at.X + radius, Square); x++)
+            {
+                for (var z = Cell(at.Z - radius, Square); z <= Cell(at.Z + radius, Square); z++)
+                {
+                    List<SeaThreat> list;
+                    if (!near.TryGetValue(Key(x, z), out list))
+                        near.Add(Key(x, z), list = new List<SeaThreat>());
+                    list.Add(threat);
+                }
+            }
         }
 
         /// <summary>A ship no stronger than ours is no reason to keep away; guns ashore always are.</summary>
         private bool Covers(SeaThreat threat, Warship ship, MapPoint point)
         {
+            Work++;
             if (threat.Ship && threat.Power <= ship.Power)
                 return false;
-            var reach = Math.Min(threat.Reach, threat.Ship ? options.ShipSeaReach : options.ShipCoastReach);
-            return Distance(threat.Position, point) <= reach + options.ShipMargin * options.ShipCaution
+            var x = threat.Position.X - point.X;
+            var z = threat.Position.Z - point.Z;
+            var radius = Radius(threat);
+            return x * x + z * z <= radius * radius
                 && (threat.Ship || picture.Sight == null || picture.Sight(threat, point));
+        }
+
+        private static int Cell(float metres, float size)
+        {
+            return (int)Math.Floor(metres / size);
+        }
+
+        /// <summary>
+        /// One number for a square, its bits mixed: a long's hash is its halves together, which for x and z
+        /// side by side would put most of a map's squares in the same few chains.
+        /// </summary>
+        private static long Key(int x, int z)
+        {
+            return x * 1000003L + z;
         }
 
         private static float Distance(MapPoint a, MapPoint b)

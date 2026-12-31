@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Globalization;
 using System.Linq;
 using System.Reflection;
@@ -14,6 +15,7 @@ namespace NOStrategicOverlay
     /// turned off, and a course of straight legs, only over water that was looked at: the game's sea lanes are
     /// not used, as with none that leads there a ship sails straight ahead. Everything that decides where and
     /// which way is in Core.Fleet; whose a ship is in Core.CommandClaims; when to give up in Core.GroundOrders.
+    /// Looking at water costs physics casts, so nothing here does more than a little in any one frame: see Work.
     /// </summary>
     internal class FleetRunner
     {
@@ -31,10 +33,31 @@ namespace NOStrategicOverlay
         private const float LookSeconds = 5f;
         /// <summary>This near a turning point a ship may make for the next.</summary>
         private const float TurnAt = Room;
-        /// <summary>What a line of sight is remembered for, across (metres).</summary>
+        /// <summary>What a line of sight is remembered for, across, at the gun and where it looks (metres).</summary>
+        private const float GunCell = 100f;
         private const float SightCell = 250f;
+        private const int MaxSights = 200000;
         /// <summary>Above the water: what a ship shows of itself to a gun ashore.</summary>
         private const float Superstructure = 15f;
+        /// <summary>
+        /// What one frame may spend on ships, all sides together. A piece of work once begun is finished: a
+        /// course leg is at most 30 km, some 600 casts, and a ship under way is looked at with two.
+        /// </summary>
+        private const int FrameCasts = 2000;
+        private const double FrameMilliseconds = 2.5;
+        /// <summary>A frame of ship work longer than this is logged.</summary>
+        private const double SlowFrame = 8;
+        private const float CheckSeconds = 1f;
+        private const float OrderSeconds = 1f;
+
+        /// <summary>What of a ship the water checks need, so that a plan does not depend on it lasting.</summary>
+        private struct Hull
+        {
+            public float Radius;
+            public float Depth;
+            /// <summary>Of the keel, under the sea's level.</summary>
+            public float Keel;
+        }
 
         private class Tracked
         {
@@ -60,6 +83,11 @@ namespace NOStrategicOverlay
         /// <summary>Which runner has which ship under orders.</summary>
         private static readonly Dictionary<Ship, FleetRunner> Held = new Dictionary<Ship, FleetRunner>();
         private static readonly HashSet<string> Logged = new HashSet<string>();
+        /// <summary>Of this frame.</summary>
+        private static int casts;
+        private static readonly Stopwatch Spent = new Stopwatch();
+        private static readonly Func<bool> Busy =
+            () => casts >= FrameCasts || Spent.Elapsed.TotalMilliseconds >= FrameMilliseconds;
 
         private readonly string side;
         private readonly GroundOrders orders = new GroundOrders(Fleet.Orders());
@@ -70,10 +98,20 @@ namespace NOStrategicOverlay
         /// <summary>The last destination we gave each ship.</summary>
         private readonly Dictionary<string, MapPoint> sent = new Dictionary<string, MapPoint>();
         /// <summary>Where guns ashore that need to see their target are, as last known.</summary>
-        private readonly Dictionary<SeaThreat, Vector3> guns = new Dictionary<SeaThreat, Vector3>();
-        private readonly Dictionary<KeyValuePair<SeaThreat, long>, bool> sights =
-            new Dictionary<KeyValuePair<SeaThreat, long>, bool>();
-        private Fleet fleet;
+        private readonly Dictionary<SeaThreat, GlobalPosition> guns = new Dictionary<SeaThreat, GlobalPosition>();
+        /// <summary>By the gun's place and the point's: kept between plans, as most guns stay put.</summary>
+        private readonly Dictionary<long, bool> sights = new Dictionary<long, bool>();
+        private readonly Dictionary<string, Hull> hulls = new Dictionary<string, Hull>();
+        private readonly HashSet<string> free = new HashSet<string>();
+        /// <summary>Of the last plan made, by ship.</summary>
+        private Dictionary<string, Station> stations = new Dictionary<string, Station>();
+        private FleetJob job;
+        /// <summary>Ships under orders that are still to be looked at this round.</summary>
+        private readonly Queue<string> due = new Queue<string>();
+        private bool checking;
+        private float nextCheck;
+        private float nextOrder;
+        private int all;
         private string summary;
         private FactionHQ hq;
         private bool issuing;
@@ -105,23 +143,19 @@ namespace NOStrategicOverlay
             runner.Release(id, "taken by the experiment", false);
         }
 
-        /// <summary>A new plan: which ships are wanted where. Orders follow from Order.</summary>
+        /// <summary>
+        /// A new plan of the commander's. Where the ships are wanted is worked out in Work; a plan of theirs
+        /// still being worked out is finished first.
+        /// </summary>
         public void Take(FactionHQ own, Plan plan, Fleet fleet)
         {
             active = true;
             hq = own;
-            this.fleet = fleet;
             ships.Clear();
-            guns.Clear();
-            sights.Clear();
-            var free = new HashSet<string>();
-            var picture = new FleetPicture
-            {
-                Water = (id, at) => Open(ships[id], at),
-                Route = (id, from, to) => Clear(ships[id], from, to),
-                Sight = Sees
-            };
-            var all = 0;
+            free.Clear();
+            all = 0;
+            var warships = new List<Warship>();
+            var found = new Dictionary<string, Hull>();
             foreach (var unit in UnitRegistry.allUnits)
             {
                 var ship = unit as Ship;
@@ -136,10 +170,13 @@ namespace NOStrategicOverlay
                     if (!Free(ship, tracked.ContainsKey(id)) || orders.Blocked(id))
                         continue;
                     free.Add(id);
-                    picture.Ships.Add(new Warship
+                    Tracked order;
+                    found[id] = HullOf(ship);
+                    warships.Add(new Warship
                     {
                         Id = id, Class = ship.definition.name, Position = ToPoint(ship.GlobalPosition()),
-                        Power = ship.definition.value, Reach = Reach(ship, float.MaxValue)
+                        Power = ship.definition.value, Reach = Reach(ship, float.MaxValue),
+                        Ordered = tracked.TryGetValue(id, out order) ? ToPoint(order.Ordered) : (MapPoint?)null
                     });
                 }
                 catch (Exception e)
@@ -147,6 +184,23 @@ namespace NOStrategicOverlay
                     LogOnce("a ship is left to the game: " + e.Message);
                 }
             }
+            if (job != null)
+                return;
+
+            hulls.Clear();
+            guns.Clear();
+            if (sights.Count > MaxSights)
+                sights.Clear();
+            foreach (var pair in found)
+                hulls.Add(pair.Key, pair.Value);
+            var picture = new FleetPicture
+            {
+                Ships = warships,
+                Water = (id, at) => Open(hulls[id], at),
+                Route = (id, from, to) => Clear(hulls[id], from, to),
+                Sight = Sees,
+                Busy = Busy
+            };
             ReadThreats(picture.Threats, fleet);
             foreach (var operation in plan.Operations.Concat(plan.Unmanned))
             {
@@ -155,21 +209,6 @@ namespace NOStrategicOverlay
             }
             if (plan.MainAttack != null)
                 picture.Attack = plan.MainAttack.Position;
-
-            var stations = fleet.Plan(picture).ToDictionary(s => s.Id);
-            orders.Want(stations.ToDictionary(s => s.Key, s => s.Value.At));
-
-            foreach (var ship in ships.Where(s => free.Contains(s.Key)))
-            {
-                Station station;
-                var line = !stations.TryGetValue(ship.Key, out station) ? "is left to the game"
-                    : (station.Defending ? "covers " : "supports the attack at ") + Place(station.Target);
-                string last;
-                if (said.TryGetValue(ship.Key, out last) && last == line)
-                    continue;
-                said[ship.Key] = line;
-                Info(ship.Value.definition.unitName + " " + ship.Key + " " + line);
-            }
             var counts = all + " ships, " + free.Count + " free to be placed, " + picture.Threats.Count
                 + " known threats to them";
             if (all > 0 && counts != summary)
@@ -177,25 +216,94 @@ namespace NOStrategicOverlay
                 summary = counts;
                 Info(counts);
             }
+            job = fleet.Begin(picture);
         }
 
-        /// <summary>Lets go of the ships that are someone else's now or stuck, and keeps the others on course.</summary>
-        public void Check()
+        /// <summary>
+        /// This side's share of a frame: looking after the ships under orders, giving an order, and working out
+        /// where ships are wanted, as far as the frame's budget goes. To be called for one side a frame.
+        /// </summary>
+        public void Work()
         {
+            if (!active)
+                return;
             var now = Time.timeSinceLevelLoad;
-            foreach (var pair in tracked.ToList())
+            casts = 0;
+            Spent.Reset();
+            Spent.Start();
+            if (!checking && now >= nextCheck)
             {
+                checking = true;
+                nextCheck = now + CheckSeconds;
+                foreach (var id in tracked.Keys)
+                    due.Enqueue(id);
+            }
+            if (checking)
+                Check(now);
+            if (now >= nextOrder && !Busy() && Order(now))
+                nextOrder = now + OrderSeconds;
+            if (job != null && !Busy() && job.Step())
+                Apply();
+            Spent.Stop();
+            if (Spent.Elapsed.TotalMilliseconds > SlowFrame && Logged.Add(side + " slow"))
+            {
+                Info("a frame of ship work took " + Number((float)Spent.Elapsed.TotalMilliseconds) + " ms, "
+                    + casts + " casts");
+            }
+        }
+
+        private void Apply()
+        {
+            stations = job.Stations.ToDictionary(s => s.Id);
+            job = null;
+            // What has changed hands since the plan was begun.
+            foreach (var id in free.ToList())
+            {
+                var ship = Find(id);
+                if (ship == null || ship.disabled || orders.Blocked(id) || !Free(ship, tracked.ContainsKey(id)))
+                    free.Remove(id);
+            }
+            orders.Want(stations.Values.Where(s => free.Contains(s.Id)).ToDictionary(s => s.Id, s => s.At));
+
+            foreach (var id in free)
+            {
+                Station station;
+                var line = !stations.TryGetValue(id, out station) ? "is left to the game"
+                    : (station.Defending ? "covers " : "supports the attack at ") + Place(station.Target);
+                string last;
+                if (said.TryGetValue(id, out last) && last == line)
+                    continue;
+                said[id] = line;
+                Info(Find(id).definition.unitName + " " + id + " " + line);
+            }
+        }
+
+        /// <summary>
+        /// Lets go of the ships that are someone else's now or stuck, and keeps the others on course. A round
+        /// takes as many frames as it needs.
+        /// </summary>
+        private void Check(float now)
+        {
+            while (due.Count > 0)
+            {
+                if (Busy())
+                    return;
+                var id = due.Dequeue();
+                Tracked order;
+                if (!tracked.TryGetValue(id, out order))
+                    continue;
                 try
                 {
-                    Keep(pair.Key, pair.Value, now);
+                    Keep(id, order, now);
                 }
                 catch (Exception e)
                 {
                     LogOnce("a ship is let go of after an error: " + e);
-                    orders.Failed(pair.Key, now);
-                    Release(pair.Key, "error", false);
+                    orders.Failed(id, now);
+                    Release(id, "error", false);
                 }
             }
+            checking = false;
             foreach (var release in orders.Check(now, Read))
                 Release(release.Id, release.Reason.ToString(), release.Reason == ReleaseReason.Overridden);
         }
@@ -216,7 +324,7 @@ namespace NOStrategicOverlay
             {
                 var off = Off(at, order.Course[order.Leg]);
                 if (off <= ship.maxRadius + 100f
-                    || (off <= TurnAt && Clear(ship, ToPoint(at), ToPoint(order.Course[order.Leg + 1]))))
+                    || (off <= TurnAt && Clear(HullOf(ship), ToPoint(at), ToPoint(order.Course[order.Leg + 1]))))
                 {
                     order.Leg++;
                     order.Looked = now;
@@ -235,7 +343,7 @@ namespace NOStrategicOverlay
             if (now - order.Looked >= LookSeconds)
             {
                 order.Looked = now;
-                if (!Clear(ship, ToPoint(at), ToPoint(order.Course[order.Leg])))
+                if (!Clear(HullOf(ship), ToPoint(at), ToPoint(order.Course[order.Leg])))
                 {
                     orders.Failed(id, now);
                     Release(id, "no clear water ahead", false);
@@ -258,12 +366,11 @@ namespace NOStrategicOverlay
         }
 
         /// <summary>Gives one order if one is due.</summary>
-        public void Order()
+        private bool Order(float now)
         {
-            var now = Time.timeSinceLevelLoad;
             var request = orders.Next(now, Read);
             if (request == null)
-                return;
+                return false;
             try
             {
                 Issue(request, now);
@@ -274,6 +381,7 @@ namespace NOStrategicOverlay
                 orders.Failed(request.Id, now);
                 Release(request.Id, "error", false);
             }
+            return true;
         }
 
         public void ReleaseAll(string why)
@@ -286,7 +394,13 @@ namespace NOStrategicOverlay
             var count = tracked.Count;
             foreach (var id in held.Union(tracked.Keys).ToList())
                 Release(id, null, false);
+            job = null;
+            checking = false;
+            due.Clear();
+            stations.Clear();
+            free.Clear();
             ships.Clear();
+            hulls.Clear();
             guns.Clear();
             sights.Clear();
             said.Clear();
@@ -299,13 +413,16 @@ namespace NOStrategicOverlay
         {
             var ship = Find(request.Id);
             var ai = (ShipAI)ship.unitAI;
-            // The ship has moved since its station was chosen, so the way is found from where it is now.
-            var way = fleet.Course(request.Id, ToPoint(ship.GlobalPosition()), request.To);
-            if (way == null || !Clear(ship, ToPoint(ship.GlobalPosition()), way[0]))
+            // The way is the plan's own. The ship has moved since, so the way to its first point is looked at
+            // again; if that is not clear, the next plan finds one from where the ship then is.
+            Station station;
+            var way = stations.TryGetValue(request.Id, out station) ? station.Course : null;
+            // Without a course, for one kept from before, the next plan is waited for too.
+            if (way == null || !Clear(HullOf(ship), ToPoint(ship.GlobalPosition()), way[0]))
             {
-                Info(request.Id + " is not ordered: no clear water to " + Place(request.To));
-                orders.Failed(request.Id, now);
-                Release(request.Id, "no clear water", false);
+                if (Logged.Add(side + " " + request.Id + " " + Place(request.To)))
+                    Info(request.Id + " is not ordered yet: no clear water towards " + Place(request.To));
+                orders.Ignored(request.Id, now);
                 return;
             }
             var course = way.Select(Sea).ToList();
@@ -512,8 +629,9 @@ namespace NOStrategicOverlay
                     threats.Add(threat);
                     if (!(unit is Ship) && NeedsSight(unit))
                     {
-                        guns[threat] = info.lastKnownPosition.ToLocalPosition()
-                            + Vector3.up * Mathf.Max(4f, unit.maxRadius);
+                        var gun = info.lastKnownPosition;
+                        gun.y += Mathf.Max(4f, unit.maxRadius);
+                        guns[threat] = gun;
                     }
                 }
                 catch (Exception e)
@@ -554,40 +672,53 @@ namespace NOStrategicOverlay
 
         private bool Sees(SeaThreat threat, MapPoint point)
         {
-            Vector3 gun;
+            GlobalPosition gun;
             if (!guns.TryGetValue(threat, out gun))
                 return true;
-            var x = (int)Mathf.Floor(point.X / SightCell);
-            var z = (int)Mathf.Floor(point.Z / SightCell);
-            var key = new KeyValuePair<SeaThreat, long>(threat, ((long)x << 32) | (uint)z);
+            var key = ((long)Cell(gun.x, gun.z, GunCell) << 32) | (uint)Cell(point.X, point.Z, SightCell);
             bool seen;
             if (!sights.TryGetValue(key, out seen))
             {
                 var at = new GlobalPosition(point.X, Datum.SeaLevel.y + Superstructure, point.Z);
-                sights[key] = seen = !Physics.Linecast(gun, at.ToLocalPosition(), PhysicsLayers.StaticsMask);
+                casts++;
+                // Made local only now: the game moves its origin about.
+                sights[key] = seen = !Physics.Linecast(
+                    gun.ToLocalPosition(), at.ToLocalPosition(), PhysicsLayers.StaticsMask);
             }
             return seen;
         }
 
-        private static float Depth(Ship ship)
+        /// <summary>One number for a square, mixed so that two of them make a key that hashes well.</summary>
+        private static int Cell(float x, float z, float size)
+        {
+            return unchecked(Mathf.FloorToInt(x / size) * 100003 + Mathf.FloorToInt(z / size));
+        }
+
+        private static Hull HullOf(Ship ship)
         {
             var keel = (Transform)KeelField.GetValue(ship.unitAI);
             var draught = keel == null ? 0f : Datum.SeaLevel.y - keel.GlobalPosition().y;
-            return Mathf.Max(MinDepth, draught + UnderKeel);
+            return new Hull
+            {
+                Radius = ship.maxRadius,
+                Depth = Mathf.Max(MinDepth, draught + UnderKeel),
+                Keel = keel == null ? 5f : draught
+            };
         }
 
         /// <summary>No ground there at all counts as open sea, as the game has it.</summary>
         private static bool Deep(float x, float z, float depth)
         {
             RaycastHit hit;
+            casts++;
             return !PathfindingAgent.RaycastTerrain(new GlobalPosition(x, 0f, z), out hit)
                 || hit.point.y < Datum.LocalSeaY - depth;
         }
 
         /// <summary>Deep water with room around it.</summary>
-        private static bool Open(Ship ship, MapPoint at)
+        private static bool Open(Hull hull, MapPoint at)
         {
-            var depth = Depth(ship);
+            var depth = hull.Depth;
             if (!Deep(at.X, at.Z, depth))
                 return false;
             for (var i = 0; i < 8; i++)
@@ -604,21 +735,21 @@ namespace NOStrategicOverlay
         /// deep enough along both sides of the hull. Beside the ship itself only the line is looked at, so that
         /// one lying by a shore may leave.
         /// </summary>
-        private static bool Clear(Ship ship, MapPoint from, MapPoint to)
+        private static bool Clear(Hull hull, MapPoint from, MapPoint to)
         {
             var length = Route.Straight(from, to).Metres;
-            if (length <= ship.maxRadius)
+            if (length <= hull.Radius)
                 return true;
-            var keel = (Transform)KeelField.GetValue(ship.unitAI);
-            var y = keel == null ? Datum.SeaLevel.y - 5f : keel.GlobalPosition().y;
+            var y = Datum.SeaLevel.y - hull.Keel;
+            casts++;
             if (!RoadPathfinder.VisibleUnderwater(
                 new GlobalPosition(from.X, y, from.Z), new GlobalPosition(to.X, y, to.Z)))
                 return false;
-            var depth = Depth(ship);
+            var depth = hull.Depth;
             var alongX = (to.X - from.X) / length;
             var alongZ = (to.Z - from.Z) / length;
-            var half = ship.maxRadius + Beside;
-            for (var at = ship.maxRadius * 3f; ; at += Sounding)
+            var half = hull.Radius + Beside;
+            for (var at = hull.Radius * 3f; ; at += Sounding)
             {
                 var d = Mathf.Min(at, length);
                 var x = from.X + alongX * d;

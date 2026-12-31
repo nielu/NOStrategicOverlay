@@ -36,8 +36,6 @@ namespace NOStrategicOverlay
         /// <summary>How often the recording is brought up to date.</summary>
         private const float TacviewSeconds = 1f;
         private const double SlowOrder = 10;
-        /// <summary>How often ships are looked at, and at most one ordered per side.</summary>
-        private const float ShipSeconds = 1f;
         /// <summary>After orders failed altogether.</summary>
         private const float RetryOrderSeconds = 60f;
 
@@ -97,7 +95,7 @@ namespace NOStrategicOverlay
         private float nextCheck;
         private float nextOrder;
         private float nextSteer;
-        private float nextShips;
+        private int shipTurn;
         private float nextTacview;
         private int nextSide;
         private readonly TacviewLog tacview = new TacviewLog();
@@ -244,7 +242,7 @@ namespace NOStrategicOverlay
                 StepRoads();
                 StepOrders(now);
                 StepAircraft(now);
-                StepShips(now);
+                StepShips();
                 StepTacview(now);
                 if (now >= nextWatch)
                 {
@@ -283,13 +281,13 @@ namespace NOStrategicOverlay
             get { return Plugin.Ships.Value && FleetRunner.Possible(); }
         }
 
-        private void StepShips(float now)
+        /// <summary>Ships are looked after and planned for a little every frame, the sides in turn.</summary>
+        private void StepShips()
         {
-            if (now < nextShips)
-                return;
-            nextShips = now + ShipSeconds;
-            foreach (var side in sides.Values)
+            var turn = ticking.Count == 0 ? -1 : shipTurn++ % ticking.Count;
+            for (var i = 0; i < ticking.Count; i++)
             {
+                var side = ticking[i];
                 try
                 {
                     if (!Sailing)
@@ -298,11 +296,8 @@ namespace NOStrategicOverlay
                     else if (side.Plan == null
                         || Time.timeSinceLevelLoad - side.Reinforce.PlannedAt > 3f * Plugin.AdvisorTickSeconds.Value)
                         side.Ships.ReleaseAll("no plan");
-                    else
-                    {
-                        side.Ships.Check();
-                        side.Ships.Order();
-                    }
+                    else if (i == turn)
+                        side.Ships.Work();
                 }
                 catch (Exception e)
                 {
@@ -677,7 +672,6 @@ namespace NOStrategicOverlay
             ReleaseOrders("mission or side changed");
             AirPilots.ReleaseAll(null, "mission or side changed");
             nextSteer = 0f;
-            nextShips = 0f;
             nextCheck = 0f;
             nextOrder = 0f;
             schedule.Reset();
