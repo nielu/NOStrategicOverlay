@@ -2,11 +2,38 @@ using System;
 
 namespace NOStrategicOverlay.Core
 {
-    // The numbers are on the wire.
-    public enum PersonalityKind { Balanced, Aggressive, Cautious, AirFocused }
+    // The numbers are on the wire: new ones go at the end.
+    public enum PersonalityKind
+    {
+        Balanced, Aggressive, Cautious, AirFocused, Raider, Fortress, Methodical, Gambler, Quartermaster
+    }
 
     /// <summary>What the settings ask for.</summary>
-    public enum PersonalityChoice { Random, Balanced, Aggressive, Cautious, AirFocused }
+    public enum PersonalityChoice
+    {
+        Random, Balanced, Aggressive, Cautious, AirFocused, Raider, Fortress, Methodical, Gambler, Quartermaster
+    }
+
+    /// <summary>What can be asked for each side, and how it is named.</summary>
+    public static class CommanderChoices
+    {
+        public const string Boscali = "Boscali";
+        public const string Primeva = "Primeva";
+
+        public static readonly PersonalityChoice[] All =
+            (PersonalityChoice[])Enum.GetValues(typeof(PersonalityChoice));
+
+        public static string Label(PersonalityChoice choice)
+        {
+            return "Commander: " + (choice == PersonalityChoice.AirFocused ? "Air Focused" : choice.ToString());
+        }
+
+        /// <summary>The choice for this side; Random for one there is no setting for.</summary>
+        public static PersonalityChoice For(string faction, PersonalityChoice boscali, PersonalityChoice primeva)
+        {
+            return faction == Boscali ? boscali : faction == Primeva ? primeva : PersonalityChoice.Random;
+        }
+    }
 
     /// <summary>
     /// How one side's commander leans for a mission. A personality only shifts tuning numbers; everything
@@ -39,6 +66,18 @@ namespace NOStrategicOverlay.Core
             public float UnderAir = 1f;
             /// <summary>More aircraft wanted on air cover, strikes and DEAD.</summary>
             public int Aircraft;
+            /// <summary>ExposurePenalty: under 1 takes ways past known enemies more readily.</summary>
+            public float Exposure = 1f;
+            /// <summary>MaxSuppressSeconds: how long air defences are worked on before going in under them.</summary>
+            public float Suppress = 1f;
+            /// <summary>HeavyAirDefence and HeavyAirReach: under 1 jams smaller air defences.</summary>
+            public float Heavy = 1f;
+            /// <summary>NearEqual: under 1 picks among more of the good targets at random.</summary>
+            public float NearEqual = 1f;
+            /// <summary>SupportValue: what a rearm or repair job pays.</summary>
+            public float SupportValue = 1f;
+            /// <summary>Rearm and repair jobs near the top of the task list.</summary>
+            public bool SupportFirst;
         }
 
         private static Lean Of(PersonalityKind kind)
@@ -61,6 +100,30 @@ namespace NOStrategicOverlay.Core
                     return new Lean
                     {
                         Margin = 1.05f, Recon = 1.3f, Targets = 1.5f, UnderAir = 0.85f, Aircraft = 1
+                    };
+                case PersonalityKind.Raider:
+                    return new Lean { Targets = 3f, Exposure = 0.6f, Defend = 0.9f, PerGarrison = 1.4f };
+                case PersonalityKind.Fortress:
+                    return new Lean
+                    {
+                        Margin = 1.2f, AttackAt = 1.1f, Patience = 1.5f, Defend = 1.2f, DefenceValue = 1.6f,
+                        Reserve = 1.5f, PerGarrison = 0.6f
+                    };
+                case PersonalityKind.Methodical:
+                    return new Lean
+                    {
+                        Margin = 1.05f, Recon = 1.6f, UnderAir = 0.7f, Suppress = 1.5f, Heavy = 0.6f
+                    };
+                case PersonalityKind.Gambler:
+                    return new Lean
+                    {
+                        Margin = 0.8f, AttackAt = 0.85f, Patience = 0.4f, Reserve = 0f, PerGarrison = 2f,
+                        NearEqual = 0.75f
+                    };
+                case PersonalityKind.Quartermaster:
+                    return new Lean
+                    {
+                        Margin = 1.1f, Patience = 1.2f, Reserve = 1.25f, SupportValue = 4f, SupportFirst = true
                     };
                 default:
                     return null;
@@ -89,6 +152,13 @@ namespace NOStrategicOverlay.Core
             leaned.CapAircraft += lean.Aircraft;
             leaned.StrikeAircraft += lean.Aircraft;
             leaned.DeadAircraft += lean.Aircraft;
+            leaned.ExposurePenalty *= lean.Exposure;
+            leaned.MaxSuppressSeconds *= lean.Suppress;
+            leaned.HeavyAirDefence *= lean.Heavy;
+            leaned.HeavyAirReach *= lean.Heavy;
+            leaned.NearEqual *= lean.NearEqual;
+            leaned.SupportValue *= lean.SupportValue;
+            leaned.SupportFirst |= lean.SupportFirst;
             return leaned;
         }
 
@@ -105,17 +175,12 @@ namespace NOStrategicOverlay.Core
         /// <summary>The one asked for, or for Random the one that goes with the commander's seed.</summary>
         public static PersonalityKind Pick(PersonalityChoice choice, int seed)
         {
-            switch (choice)
-            {
-                case PersonalityChoice.Balanced: return PersonalityKind.Balanced;
-                case PersonalityChoice.Aggressive: return PersonalityKind.Aggressive;
-                case PersonalityChoice.Cautious: return PersonalityKind.Cautious;
-                case PersonalityChoice.AirFocused: return PersonalityKind.AirFocused;
-                default:
-                    // Its own numbers, apart from those the commander plays with.
-                    return (PersonalityKind)new Random(seed ^ 0x3c3c).Next(
-                        Enum.GetValues(typeof(PersonalityKind)).Length);
-            }
+            // The choices after Random are the kinds, in their order.
+            if (choice != PersonalityChoice.Random)
+                return (PersonalityKind)((int)choice - 1);
+            // Its own numbers, apart from those the commander plays with.
+            return (PersonalityKind)new Random(seed ^ 0x3c3c).Next(
+                Enum.GetValues(typeof(PersonalityKind)).Length);
         }
     }
 }

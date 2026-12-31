@@ -646,7 +646,10 @@ namespace NOStrategicOverlay
                         Name = name,
                         Commander = new Commander(
                             new PlannerOptions(), new StanceOptions(), seed,
-                            Personality.Pick(Plugin.CommanderPersonality.Value, seed)),
+                            Personality.Pick(
+                                CommanderChoices.For(
+                                    name, Plugin.BoscaliCommander.Value, Plugin.PrimevaCommander.Value),
+                                seed)),
                         // A new board must not look like an earlier one a client still holds.
                         Board = new TaskBoard(tasks, seeds.Next(1, 1 << 30)),
                         Judge = new TaskJudge(judging),

@@ -194,6 +194,8 @@ namespace NOStrategicOverlay.Core
             // only players can do. A SEAD comes after what it covers.
             var ground = plan.Operations.Concat(plan.Unmanned).ToList();
             var operations = ground.Where(o => o.Kind == OperationKind.Defend)
+                .Concat(ground.Where(o => plan.SupportFirst
+                    && (o.Kind == OperationKind.Rearm || o.Kind == OperationKind.Repair)))
                 .Concat(ground.Where(o => o == plan.MainAttack))
                 .Concat(plan.Air.Tasks)
                 .Concat(ground.Where(o => o.Kind != OperationKind.Defend && o != plan.MainAttack)).ToList();

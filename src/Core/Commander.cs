@@ -82,7 +82,7 @@ namespace NOStrategicOverlay.Core
         public Plan Tick(PlannerInput input)
         {
             var situation = new Situation(input, options);
-            var plan = new Plan { Time = input.Now, Personality = Personality };
+            var plan = new Plan { Time = input.Now, Personality = Personality, SupportFirst = options.SupportFirst };
             plan.Balance = StanceRules.Balance(
                 situation.Units, input.Memory.Contacts.Where(Sane.Contact),
                 StanceRules.Held(situation.Sites, input.Faction), stanceOptions);

@@ -98,6 +98,8 @@ namespace NOStrategicOverlay.Core
         public Stance Stance;
         public PersonalityKind Personality;
         public float Balance;
+        /// <summary>As PlannerOptions.SupportFirst, for the task list.</summary>
+        public bool SupportFirst;
         /// <summary>Defences first, then the one main attack, recon, and support.</summary>
         public List<Operation> Operations = new List<Operation>();
         /// <summary>The attack or suppression among Operations, or null.</summary>
@@ -224,6 +226,8 @@ namespace NOStrategicOverlay.Core
         public float ConvoySpread = 1500f;
         public float SupportValue = 0.1f;
         public int MaxSupport = 2;
+        /// <summary>Rearm and repair jobs go to the top of the task list, under the defences.</summary>
+        public bool SupportFirst;
         public float GatherRadius = 1500f;
         /// <summary>
         /// A group of air defences this strong in anti-air, or reaching this far, is jammed rather than

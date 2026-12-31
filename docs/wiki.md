@@ -15,7 +15,8 @@ Each side has its own AI commander. Both run on the host, with or without player
 ### Personalities
 
 So that missions do not always open the same way, each side's commander draws a personality when the mission
-starts. It only shifts how much the commander does of what it already does. The log names each side's
+starts, unless one is chosen for that side in the mission setup: `Customize`, the faction tab, the second
+dropdown. It only shifts how much the commander does of what it already does. The log names each side's
 personality, and `F11` repeats it.
 
 | Personality | How it plays |
@@ -24,6 +25,11 @@ personality, and `F11` repeats it.
 | `Aggressive` | Attacks at slightly worse odds, waits half as long, keeps a smaller reserve and garrisons fewer bases |
 | `Cautious` | Wants better odds, sends more to defence, keeps a larger reserve and spends more on recon |
 | `AirFocused` | Asks for one more aircraft on air cover, strikes and DEAD, values factories and convoys more, scouts more and is less keen to attack under air defences |
+| `Raider` | Weighs factories and convoys three times as high, takes riskier routes to them and garrisons fewer bases |
+| `Fortress` | Garrisons more bases, keeps a large reserve, sends big defences and attacks only with a clear advantage |
+| `Methodical` | Works on air defences for longer before going in under them, jams smaller ones and scouts more |
+| `Gambler` | Attacks at thin odds, keeps no reserve and picks more freely among good targets |
+| `Quartermaster` | Plays cautiously, puts rearm and repair jobs near the top of the task list and pays more for them |
 
 ### What it controls
 
@@ -106,7 +112,7 @@ In `BepInEx/config/com.noms.strategicoverlay.cfg` (the host's settings apply to 
 | `[Commander] GiveOrders` | true | Ground units follow the plan |
 | `[Commander] DirectAircraft` | true | The commander chooses and steers AI aircraft |
 | `[Commander] Tacview` | true | Writes the commanders' intent into the game's Tacview recording |
-| `[Commander] Personality` | Random | `Random`, `Balanced`, `Aggressive`, `Cautious` or `AirFocused`, applied at mission start; a fixed one applies to both sides |
+| `[Commander] BoscaliPersonality`, `PrimevaPersonality` | Random | `Random` or a personality, for that side; also set in the mission setup and applied at mission start |
 | `[Tasks] Enabled` | true | Task board completion and rewards |
 | `[Tasks] RewardMultiplier` | 1 | Scales every reward |
 | `[Advisor] Enabled` | true | Turns the whole commander off |

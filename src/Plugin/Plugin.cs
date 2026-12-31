@@ -33,7 +33,8 @@ namespace NOStrategicOverlay
         internal static ConfigEntry<bool> GiveOrders;
         internal static ConfigEntry<bool> DirectAircraft;
         internal static ConfigEntry<bool> CommanderTacview;
-        internal static ConfigEntry<PersonalityChoice> CommanderPersonality;
+        internal static ConfigEntry<PersonalityChoice> BoscaliCommander;
+        internal static ConfigEntry<PersonalityChoice> PrimevaCommander;
 
         internal static ConfigEntry<bool> TasksEnabled;
         internal static ConfigEntry<float> TaskRewardMultiplier;
@@ -78,8 +79,11 @@ namespace NOStrategicOverlay
                     + "and send them on their missions");
             CommanderTacview = Config.Bind("Commander", "Tacview", true,
                 "Write what the commanders intend into the game's Tacview recording, when you are the host");
-            CommanderPersonality = Config.Bind("Commander", "Personality", PersonalityChoice.Random,
-                "How the commanders lean; with Random each side draws its own when the mission starts");
+            const string Leans = "'s commander, also set in the mission setup; Random draws one when the mission starts";
+            BoscaliCommander = Config.Bind(
+                "Commander", "BoscaliPersonality", PersonalityChoice.Random, "Boscali" + Leans);
+            PrimevaCommander = Config.Bind(
+                "Commander", "PrimevaPersonality", PersonalityChoice.Random, "Primeva" + Leans);
 
             TasksEnabled = Config.Bind("Tasks", "Enabled", true,
                 "Put up tasks for the players and pay for finished ones, when you are the host");
@@ -113,6 +117,16 @@ namespace NOStrategicOverlay
             catch (System.Exception e)
             {
                 Log.LogWarning("No airbase names in the OBJ tab: " + e.Message);
+            }
+
+            // Without it the choice is in the settings file only.
+            try
+            {
+                new Harmony(Guid).PatchAll(typeof(CommanderSetupPatch));
+            }
+            catch (System.Exception e)
+            {
+                Log.LogWarning("No commander choice in the mission setup: " + e.Message);
             }
 
             try

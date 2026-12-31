@@ -276,6 +276,24 @@ namespace NOStrategicOverlay.Core.Tests
             Assert.Equal(3, board.Live.Count(t => t.Type == TaskType.Rearm));
         }
 
+        [Theory]
+        [InlineData(false, TaskType.Recon)]
+        [InlineData(true, TaskType.Rearm)]
+        public void Supply_jobs_can_be_listed_ahead_of_the_rest(bool supportFirst, TaskType first)
+        {
+            var world = new CommanderScenario();
+            world.Options.SupportFirst = supportFirst;
+            world.Site("home", "Blue", 0f);
+            world.Site("near", "Red", 20000f);
+            world.Capture("near", 0.5f);
+            world.Vehicles(2, 0f);
+            world.Needs.Add(new SupportNeed { Kind = OperationKind.Rearm, TargetId = "n0", Urgency = 0.5f });
+
+            Follow(world, 0f);
+
+            Assert.Equal(first, board.View(null).Tasks[0].Type);
+        }
+
         [Fact]
         public void A_defence_with_no_free_vehicle_is_still_a_task()
         {
