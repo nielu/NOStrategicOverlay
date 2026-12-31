@@ -39,6 +39,8 @@ namespace NOStrategicOverlay.Core
         public bool GivenUp;
         /// <summary>A strike's target that is not spotted: there is nothing to point at.</summary>
         public bool Unseen;
+        /// <summary>An enemy depot, dump or supply truck, or the defence of one of ours.</summary>
+        public bool Supply;
 
         public float Minimum;
         public float Desired;
@@ -69,12 +71,12 @@ namespace NOStrategicOverlay.Core
         /// <param name="threats">Contacts that a defence answers: not also convoys.</param>
         public static List<Candidate> Attacks(
             Situation situation, ICollection<string> threats, Dictionary<string, HashSet<string>> convoys,
-            Dictionary<string, HashSet<string>> clusters)
+            Dictionary<string, HashSet<string>> clusters, Dictionary<string, HashSet<string>> supplies)
         {
             var attacks = new List<Candidate>();
             attacks.AddRange(Captures(situation));
             attacks.AddRange(Strikes(situation, clusters));
-            attacks.AddRange(Interdictions(situation, attacks, threats, convoys));
+            attacks.AddRange(Interdictions(situation, attacks, threats, convoys, supplies));
             return attacks;
         }
 
@@ -213,7 +215,7 @@ namespace NOStrategicOverlay.Core
         /// <param name="convoys">The groups of the last tick, replaced by those of this one.</param>
         private static IEnumerable<Candidate> Interdictions(
             Situation situation, List<Candidate> already, ICollection<string> threats,
-            Dictionary<string, HashSet<string>> convoys)
+            Dictionary<string, HashSet<string>> convoys, Dictionary<string, HashSet<string>> supplies)
         {
             var found = new List<Candidate>();
             var radius = situation.Input.Intel.SiteRadius;
@@ -225,10 +227,12 @@ namespace NOStrategicOverlay.Core
                 if (site.Kind != SiteKind.FactorySite || string.IsNullOrEmpty(site.Owner)
                     || site.Owner == situation.Input.Faction || !Known(site, situation) || covered(site.Position))
                     continue;
-                var factory = Interdiction(situation, site.Id, site.Position, situation.Options.FactoryValue, 1f);
+                var factory = Interdiction(situation, site.Id, site.Position, FactoryValue(situation), 1f);
                 factory.Members.Add(site.Id);
                 found.Add(factory);
             }
+
+            found.AddRange(SupplyNodes(situation, threats, covered, supplies));
 
             var moving = situation.Contacts
                 .Where(c => c.Class == UnitClass.Vehicle && !threats.Contains(c.Id)
@@ -281,6 +285,50 @@ namespace NOStrategicOverlay.Core
             convoys.Clear();
             foreach (var group in seen)
                 convoys.Add(group.Key, group.Value);
+            return found;
+        }
+
+        private static float FactoryValue(Situation situation)
+        {
+            return situation.Input.Supply
+                ? Math.Max(situation.Options.FactoryValue, situation.Options.SupplyValue)
+                : situation.Options.FactoryValue;
+        }
+
+        /// <summary>Enemy depots, dumps and supply trucks, those side by side as one target.</summary>
+        private static List<Candidate> SupplyNodes(
+            Situation situation, ICollection<string> threats, Func<MapPoint, bool> covered,
+            Dictionary<string, HashSet<string>> names)
+        {
+            var found = new List<Candidate>();
+            if (!situation.Input.Supply)
+                return found;
+            var radius = situation.Input.Intel.SiteRadius;
+            foreach (var contact in situation.Contacts)
+            {
+                if (!contact.Supply || threats.Contains(contact.Id)
+                    || (contact.Class != UnitClass.Building && contact.Class != UnitClass.Vehicle))
+                    continue;
+                var confidence = SideMemory.Confidence(contact, situation.Input.Now, situation.Input.Intel);
+                // A truck seen too long ago could be anywhere.
+                if (!contact.Static && confidence < 0.5f)
+                    continue;
+                var beside = found.FirstOrDefault(c => Situation.Distance(c.Position, contact.Position) <= radius);
+                if (beside != null)
+                {
+                    beside.Members.Add(contact.Id);
+                    continue;
+                }
+                if (covered(contact.Position))
+                    continue;
+                var node = Interdiction(
+                    situation, contact.Id, contact.Position, situation.Options.SupplyValue,
+                    0.5f + 0.5f * confidence);
+                node.Members.Add(contact.Id);
+                node.Supply = true;
+                found.Add(node);
+            }
+            Name(found, names);
             return found;
         }
 
@@ -366,8 +414,42 @@ namespace NOStrategicOverlay.Core
                         Math.Max(situation.Options.DefendSiteValue, goal.Value));
                 }
             }
+            if (situation.Input.Supply)
+                OwnSupplies(situation, places);
             return places.Values.OrderByDescending(p => p.Value)
                 .ThenBy(p => p.TargetId, StringComparer.Ordinal).ToList();
+        }
+
+        /// <summary>
+        /// Our factories, depots and dumps are worth defending at DefendSupplyValue; one inside a place
+        /// that is already defended raises that place's worth.
+        /// </summary>
+        private static void OwnSupplies(Situation situation, Dictionary<string, Candidate> places)
+        {
+            var value = situation.Options.DefendSupplyValue;
+            foreach (var site in situation.Sites.Where(
+                s => s.Kind == SiteKind.FactorySite && s.Owner == situation.Input.Faction))
+            {
+                Candidate factory;
+                if (!places.TryGetValue(site.Id, out factory))
+                    continue;
+                factory.Value = Math.Max(factory.Value, value);
+                factory.Supply = true;
+            }
+            foreach (var unit in situation.Units.Where(u => u.Supply && u.Class == UnitClass.Building))
+            {
+                var place = places.Values
+                    .Where(p => p.TargetId == unit.Id || Situation.Distance(p.Position, unit.Position) <= p.Radius)
+                    .OrderBy(p => Situation.Distance(p.Position, unit.Position))
+                    .ThenBy(p => p.TargetId, StringComparer.Ordinal).FirstOrDefault();
+                if (place == null)
+                {
+                    place = Defence(unit.Id, unit.Position, situation.Input.Intel.SiteRadius, value);
+                    places.Add(unit.Id, place);
+                }
+                place.Value = Math.Max(place.Value, value);
+                place.Supply = true;
+            }
         }
 
         private static Candidate Defence(string id, MapPoint position, float radius, float value)

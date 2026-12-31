@@ -55,6 +55,8 @@ namespace NOStrategicOverlay
             public bool Mapped;
             public Plan Plan;
             public string Signature;
+            /// <summary>What was last logged about supplies.</summary>
+            public string Supplies = "";
             public TaskBoard Board;
             public TaskJudge Judge;
             public GroundOrderRunner Orders;
@@ -719,6 +721,7 @@ namespace NOStrategicOverlay
                 Distances = RoadDistances.Current,
                 Intel = intel,
                 Needs = side.Needs,
+                Supply = Plugin.Supply.Value,
                 Waiting = Ordering ? side.Orders.Waiting() : new Dictionary<string, string>()
             };
             ReadAir(side, input);
@@ -744,6 +747,13 @@ namespace NOStrategicOverlay
             tacview.Planned(side.Name, plan, id => NameOf(id, null));
             UpdateTasks(side, plan);
             Version++;
+
+            var supplies = string.Join(", ", plan.Supply.ToArray());
+            if (supplies != side.Supplies)
+            {
+                side.Supplies = supplies;
+                Plugin.Log.LogInfo("[supply] " + side.Name + ": " + (supplies.Length == 0 ? "nothing" : supplies));
+            }
 
             var signature = PlanLog.Signature(plan);
             if (signature == side.Signature)

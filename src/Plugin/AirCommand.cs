@@ -34,6 +34,7 @@ namespace NOStrategicOverlay
             public readonly Dictionary<string, Armament> Loadouts = new Dictionary<string, Armament>();
         }
 
+        private static readonly HashSet<string> Logged = new HashSet<string>();
         private readonly SpawnBook book = new SpawnBook();
         private readonly AirDirector director = new AirDirector();
         private readonly Dictionary<string, MapPoint> missions = new Dictionary<string, MapPoint>();
@@ -55,16 +56,47 @@ namespace NOStrategicOverlay
                 var available = Available(hq, definition);
                 if (available <= 0 || !bases.Any(b => b.CanSpawnAircraft(definition)))
                     continue;
+                var loadouts = pair.Value.Loadouts.Values
+                    .Where(l => Plugin.Supply.Value || !AirChooser.Carries(l.Can))
+                    .Select(l => new AirLoadout { Id = l.Id, Can = l.Can }).ToList();
+                if (loadouts.Count == 0)
+                    continue;
                 force.Supply += available;
-                force.Types.Add(new AircraftType
-                {
-                    Id = pair.Key,
-                    Available = available,
-                    Loadouts = pair.Value.Loadouts.Values
-                        .Select(l => new AirLoadout { Id = l.Id, Can = l.Can }).ToList()
-                });
+                force.Types.Add(new AircraftType { Id = pair.Key, Available = available, Loadouts = loadouts });
             }
+            if (Plugin.Supply.Value)
+                ReadWaiting(hq, force);
             return force;
+        }
+
+        /// <summary>
+        /// Who waits for supplies or repair, asked the way the game asks before it puts up such an aircraft:
+        /// its transport pilots serve nobody else.
+        /// </summary>
+        private static void ReadWaiting(FactionHQ hq, AirForce force)
+        {
+            try
+            {
+                var controller = hq.RearmMissionController;
+                Unit unit;
+                if (controller != null && controller.TryGetUnitNeedingRearm(false, true, out unit))
+                    force.Rearm = ToPoint(unit.GlobalPosition());
+                if (controller != null && controller.TryGetUnitNeedingRearm(true, false, out unit))
+                    force.NavalRearm = ToPoint(unit.GlobalPosition());
+                Airbase airbase;
+                if (hq.TryGetAirbaseNeedingRepair(Datum.origin.GlobalPosition(), out airbase))
+                    force.Repair = ToPoint(airbase.center.GlobalPosition());
+            }
+            catch (Exception e)
+            {
+                LogSupply("no supply or repair aircraft, the need cannot be read: " + e.Message);
+            }
+        }
+
+        private static void LogSupply(string message)
+        {
+            if (Logged.Add(message))
+                Plugin.Log.LogWarning("[supply] " + message);
         }
 
         /// <summary>A new plan, made from what Read gave.</summary>
@@ -132,6 +164,14 @@ namespace NOStrategicOverlay
             {
                 if (TrySpawn(hq, spawn, now))
                     return true;
+                Entry entry;
+                Armament armament;
+                if (Catalogue(hq).TryGetValue(spawn.Type, out entry)
+                    && entry.Loadouts.TryGetValue(spawn.Loadout, out armament) && AirChooser.Carries(armament.Can))
+                {
+                    LogSupply(hq.faction.factionName + " could not put up " + entry.Definition.unitName + " ("
+                        + armament.Id + ")");
+                }
                 book.Failed(spawn);
             }
             // Nothing could be put up: the game may still use what is not being held.
@@ -148,7 +188,8 @@ namespace NOStrategicOverlay
             var definition = entry.Definition;
             if (Available(hq, definition) <= 0 || hq.restrictedAircraft.Contains(definition.jsonKey)
                 || armament.Loadout == null || !armament.Loadout.AllowedByHQ(entry.Weapons, hq)
-                || (Capability(armament.Loadout) & AirCapability.Nuclear) != 0)
+                || (Capability(armament.Loadout) & AirCapability.Nuclear) != 0
+                || (!Plugin.Supply.Value && AirChooser.Carries(armament.Can)))
                 return false;
 
             MapPoint at;
@@ -166,7 +207,8 @@ namespace NOStrategicOverlay
                 var hangar = result.Hangar;
                 var position = hangar.transform.GlobalPosition();
                 book.Started(spawn, KeyOf(hangar), armament.Can, new MapPoint(position.x, position.z), now);
-                Plugin.Log.LogInfo(Tag + hq.faction.factionName + " puts up " + definition.unitName + " ("
+                Plugin.Log.LogInfo((AirChooser.Carries(armament.Can) ? "[supply] " : Tag)
+                    + hq.faction.factionName + " puts up " + definition.unitName + " ("
                     + armament.Id + ") for " + spawn.MissionKey);
                 return true;
             }
@@ -360,7 +402,7 @@ namespace NOStrategicOverlay
         private static MountFacts FactsOf(WeaponMount mount, CargoLoad cargo)
         {
             var info = mount.info;
-            return new MountFacts
+            var facts = new MountFacts
             {
                 Id = mount.name,
                 AntiSurface = info.effectiveness.antiSurface,
@@ -377,6 +419,40 @@ namespace NOStrategicOverlay
                 Vehicles = info.cargo && cargo != null && TakesGround(cargo),
                 MountedUnit = info.mountedUnit
             };
+            if (info.cargo && cargo != null)
+                ReadCargo(cargo, facts);
+            return facts;
+        }
+
+        /// <summary>
+        /// Whether it delivers supplies or repairs, told by the last unit in it, as the game tells it.
+        /// </summary>
+        private static void ReadCargo(CargoLoad cargo, MountFacts facts)
+        {
+            try
+            {
+                UnitDefinition unit;
+                if (!cargo.TryGetLastCarriedUnit(out unit) || unit.unitPrefab == null)
+                    return;
+                Repairer repairer;
+                Rearmer rearmer;
+                if (unit.unitPrefab.TryGetComponent(out repairer))
+                    facts.Repair = true;
+                else if (unit.unitPrefab.TryGetComponent(out rearmer))
+                {
+                    facts.NavalSupply = rearmer.Naval;
+                    facts.Supply = !rearmer.Naval;
+                }
+            }
+            catch (Exception e)
+            {
+                LogSupply("a cargo cannot be read, its loadout is left to the game: " + e.Message);
+            }
+        }
+
+        private static MapPoint ToPoint(GlobalPosition position)
+        {
+            return new MapPoint(position.x, position.z);
         }
 
         /// <summary>Carries vehicles, all of which can capture and none of which rearms or repairs.</summary>

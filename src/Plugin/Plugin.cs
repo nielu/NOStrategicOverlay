@@ -33,6 +33,7 @@ namespace NOStrategicOverlay
         internal static ConfigEntry<float> AdvisorTickSeconds;
         internal static ConfigEntry<bool> GiveOrders;
         internal static ConfigEntry<bool> DirectAircraft;
+        internal static ConfigEntry<bool> Supply;
         internal static ConfigEntry<bool> CommanderTacview;
         internal static ConfigEntry<PersonalityChoice> BoscaliCommander;
         internal static ConfigEntry<PersonalityChoice> PrimevaCommander;
@@ -78,6 +79,9 @@ namespace NOStrategicOverlay
             DirectAircraft = Config.Bind("Commander", "DirectAircraft", true,
                 "Both sides' commanders choose which AI aircraft the game puts up, within the game's own limits, "
                     + "and send them on their missions");
+            Supply = Config.Bind("Commander", "Supply", true,
+                "Both sides' commanders attack enemy depots, ammunition dumps and supply trucks, defend their own "
+                    + "and put up supply and repair aircraft");
             CommanderTacview = Config.Bind("Commander", "Tacview", true,
                 "Write what the commanders intend into the game's Tacview recording, when you are the host");
             const string Leans = "'s commander, also set in the mission setup; Random draws one when the mission starts";

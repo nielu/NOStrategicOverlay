@@ -64,6 +64,8 @@ namespace NOStrategicOverlay.Core
         public float AirRange;
         /// <summary>It has a radar, so it can be jammed.</summary>
         public bool Radar;
+        /// <summary>A depot, an ammunition dump or a supply truck.</summary>
+        public bool Supply;
         /// <summary>Seconds, on the clock of the reading.</summary>
         public float LastSeen;
         /// <summary>Looked for where it was and not found; set by SideMemory until it is seen again.</summary>
@@ -79,6 +81,8 @@ namespace NOStrategicOverlay.Core
         public MapPoint Position;
         /// <summary>On road, metres a second; 0 for what does not drive.</summary>
         public float TopSpeed;
+        /// <summary>A depot, an ammunition dump or a supply truck.</summary>
+        public bool Supply;
     }
 
     /// <summary>What one side has at one moment: its tracking database and its own units.</summary>

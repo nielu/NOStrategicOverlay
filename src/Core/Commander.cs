@@ -55,6 +55,8 @@ namespace NOStrategicOverlay.Core
         private readonly Dictionary<string, HashSet<string>> convoys = new Dictionary<string, HashSet<string>>();
         /// <summary>The strikes so far: see Proposer.Name.</summary>
         private readonly Dictionary<string, HashSet<string>> strikes = new Dictionary<string, HashSet<string>>();
+        /// <summary>The enemy supply nodes so far, by name: see Proposer.Name.</summary>
+        private readonly Dictionary<string, HashSet<string>> supplies = new Dictionary<string, HashSet<string>>();
         /// <summary>The groups of enemy air defences at the last tick, by name.</summary>
         private readonly Dictionary<string, AirDefenceGroup> airDefences = new Dictionary<string, AirDefenceGroup>();
         /// <summary>
@@ -100,7 +102,7 @@ namespace NOStrategicOverlay.Core
             Proposer.GroupAirDefences(
                 situation, airDefences,
                 clearing == null ? null : clearing.Key.Substring(clearing.Key.IndexOf(':') + 1));
-            var attacks = Proposer.Attacks(situation, threats, convoys, strikes);
+            var attacks = Proposer.Attacks(situation, threats, convoys, strikes, supplies);
             MoveOn(situation, attacks, current);
             MoveOn(situation, attacks, suspended);
             var candidates = Assess(situation, attacks, pool);
@@ -138,12 +140,38 @@ namespace NOStrategicOverlay.Core
             }
             plan.Operations.AddRange(scouting);
             Support(situation, plan);
+            SupplyTask(situation, plan, attacks, winner);
             Pause(situation, plan, attacks, candidates.Concat(recons).ToList());
 
             Explain(plan, candidates, winner, kept, held);
             Remember(plan, winner, held, recons);
             plan.Air = air.Plan(situation, plan);
+            foreach (var mission in plan.Air.Missions.Where(m => AirChooser.Supports(m.Kind)))
+                plan.Supply.Add("flight " + mission.Kind + " x" + mission.Wanted);
             return plan;
+        }
+
+        /// <summary>
+        /// While the main attack is elsewhere, the best enemy supply node is still put up for the players,
+        /// with no vehicles of ours.
+        /// </summary>
+        private void SupplyTask(Situation situation, Plan plan, List<Candidate> attacks, Candidate winner)
+        {
+            if (winner != null && winner.Supply)
+            {
+                plan.Supply.Add("attack " + winner.TargetId);
+                return;
+            }
+            float at;
+            var spare = attacks
+                .Where(a => a.Supply && !a.GivenUp
+                    && !(givenUp.TryGetValue(a.Key, out at) && situation.Input.Now - at < options.Cooldown))
+                .OrderByDescending(a => a.Value).ThenByDescending(a => a.Score.Total)
+                .ThenBy(a => a.Key, StringComparer.Ordinal).FirstOrDefault();
+            if (spare == null)
+                return;
+            plan.Unmanned.Add(Unstaffed(situation, spare));
+            plan.Supply.Add("target for players " + spare.TargetId);
         }
 
         private Running RunningAs(string key)
@@ -388,6 +416,8 @@ namespace NOStrategicOverlay.Core
                     pair.Value, pool, pair.Key.Position, situation.Input.Distances, Weight(pair.Key.Key));
                 plan.Operations.Add(Build(situation, pair.Key, pair.Value));
                 Record(plan, pair.Key, Verdict.Chosen, "under threat");
+                if (pair.Key.Supply)
+                    plan.Supply.Add("defend " + pair.Key.TargetId);
             }
             unmanned.Clear();
             foreach (var defence in defences.Where(d => !sent.Any(s => s.Key == d)))

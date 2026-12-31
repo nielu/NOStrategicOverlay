@@ -45,6 +45,9 @@ namespace NOStrategicOverlay.Core
         /// <summary>Where a nuclear target was mostly destroyed, and when.</summary>
         private readonly List<KeyValuePair<MapPoint, float>> struck = new List<KeyValuePair<MapPoint, float>>();
 
+        /// <summary>Since when each kind of support has been waited for.</summary>
+        private readonly Dictionary<AirMissionKind, float> waiting = new Dictionary<AirMissionKind, float>();
+
         public AirPlanner(Random random)
         {
             this.random = random;
@@ -100,6 +103,8 @@ namespace NOStrategicOverlay.Core
             };
             if (threatened != null)
                 add(AirMissionKind.Cap, threatened.TargetId, threatened.Position, situation.Options.CapAircraft, null);
+            // Early in the list, so that the combat missions do not take every place there is.
+            AddSupport(situation, air);
 
             var main = plan.MainAttack;
             var wasHeavy = heavy;
@@ -135,6 +140,55 @@ namespace NOStrategicOverlay.Core
             var recon = plan.Operations.FirstOrDefault(o => o.Kind == OperationKind.Recon);
             if (recon != null)
                 add(AirMissionKind.Recon, recon.TargetId, recon.Position, 1, null);
+        }
+
+        /// <summary>
+        /// Supply and repair runs for what has been waiting, as many at a time as the personality has. Those
+        /// already up count, and keep their mission first.
+        /// </summary>
+        private void AddSupport(Situation situation, AirPlan air)
+        {
+            var force = situation.Input.Air;
+            if (!situation.Input.Supply || force == null)
+            {
+                waiting.Clear();
+                return;
+            }
+            var flying = force.Flying.Where(u => !u.Spent && AirChooser.Carries(u.Can)).ToList();
+            var due = new List<KeyValuePair<AirMissionKind, MapPoint>>();
+            Action<AirMissionKind, MapPoint?> look = (kind, at) =>
+            {
+                if (!at.HasValue || !Sane.Point(at.Value))
+                {
+                    waiting.Remove(kind);
+                    return;
+                }
+                float since;
+                if (!waiting.TryGetValue(kind, out since))
+                    waiting[kind] = since = situation.Input.Now;
+                // One that nothing can fly must not take the place of one that can be flown.
+                if (situation.Input.Now - since >= situation.Options.SupportFlightDelay
+                    && (flying.Any(u => AirChooser.Serves(u.Can, kind))
+                        || force.Types.Any(t => t.Available > 0
+                            && t.Loadouts.Any(l => AirChooser.Serves(l.Can, kind)))))
+                    due.Add(new KeyValuePair<AirMissionKind, MapPoint>(kind, at.Value));
+            };
+            look(AirMissionKind.Supply, force.Rearm);
+            look(AirMissionKind.NavalSupply, force.NavalRearm);
+            look(AirMissionKind.Repair, force.Repair);
+
+            var elsewhere = flying.Count(u => !due.Any(d => AirChooser.Serves(u.Can, d.Key)));
+            var places = Math.Max(0, situation.Options.SupportFlights - elsewhere);
+            var taken = due.OrderByDescending(d => flying.Any(u => AirChooser.Serves(u.Can, d.Key)))
+                .Take(places).ToList();
+            for (var i = 0; i < taken.Count; i++)
+            {
+                air.Missions.Add(new AirMission
+                {
+                    Kind = taken[i].Key, TargetId = "waiting", Position = taken[i].Value,
+                    Wanted = i == 0 ? places - taken.Count + 1 : 1
+                });
+            }
         }
 
         /// <summary>

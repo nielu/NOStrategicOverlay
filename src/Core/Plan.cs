@@ -118,6 +118,8 @@ namespace NOStrategicOverlay.Core
         public Dictionary<string, List<string>> Garrisons = new Dictionary<string, List<string>>();
         public List<string> Reserve = new List<string>();
         public AirPlan Air = new AirPlan();
+        /// <summary>What was decided about supplies, for the log.</summary>
+        public List<string> Supply = new List<string>();
     }
 
     /// <summary>Something of ours that needs ammunition or repair, as the logistics list has it.</summary>
@@ -157,6 +159,10 @@ namespace NOStrategicOverlay.Core
         public IDistanceProvider Distances;
         public IntelOptions Intel = new IntelOptions();
         public List<SupportNeed> Needs = new List<SupportNeed>();
+        /// <summary>
+        /// The commander attacks enemy supplies, defends its own and flies supply and repair aircraft.
+        /// </summary>
+        public bool Supply;
         /// <summary>Null if the commander does not direct aircraft.</summary>
         public AirForce Air;
         /// <summary>The mission's escalation level allows a nuclear weapon.</summary>
@@ -226,6 +232,14 @@ namespace NOStrategicOverlay.Core
         public float ConvoySpread = 1500f;
         public float SupportValue = 0.1f;
         public int MaxSupport = 2;
+        /// <summary>An enemy depot, dump or supply truck; a factory is worth at least this too.</summary>
+        public float SupplyValue = 0.1f;
+        /// <summary>Our own depot, dump or factory under threat.</summary>
+        public float DefendSupplyValue = 0.1f;
+        /// <summary>Supply and repair aircraft up at once.</summary>
+        public int SupportFlights = 1;
+        /// <summary>This long waiting before an aircraft is put up for it.</summary>
+        public float SupportFlightDelay = 90f;
         /// <summary>Rearm and repair jobs go to the top of the task list, under the defences.</summary>
         public bool SupportFirst;
         public float GatherRadius = 1500f;

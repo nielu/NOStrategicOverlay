@@ -62,6 +62,13 @@ namespace NOStrategicOverlay.Core
             public float Recon = 1f;
             /// <summary>FactoryValue and ConvoyValue: the worth of targets no goal names.</summary>
             public float Targets = 1f;
+            /// <summary>SupplyValue: the worth of enemy depots, dumps and supply trucks.</summary>
+            public float Supplies = 1f;
+            /// <summary>DefendSupplyValue: the worth of our own.</summary>
+            public float OwnSupplies = 1f;
+            /// <summary>More supply and repair aircraft, and how long waiting before one.</summary>
+            public int SupportFlights;
+            public float SupportDelay = 1f;
             /// <summary>AirDefencePenalty: under 1 makes going in under air defences less attractive.</summary>
             public float UnderAir = 1f;
             /// <summary>More aircraft wanted on air cover, strikes and DEAD.</summary>
@@ -102,12 +109,12 @@ namespace NOStrategicOverlay.Core
                         Margin = 1.05f, Recon = 1.3f, Targets = 1.5f, UnderAir = 0.85f, Aircraft = 1
                     };
                 case PersonalityKind.Raider:
-                    return new Lean { Targets = 3f, Exposure = 0.6f, Defend = 0.9f, PerGarrison = 1.4f };
+                    return new Lean { Targets = 3f, Supplies = 4f, Exposure = 0.6f, Defend = 0.9f, PerGarrison = 1.4f };
                 case PersonalityKind.Fortress:
                     return new Lean
                     {
                         Margin = 1.2f, AttackAt = 1.1f, Patience = 1.5f, Defend = 1.2f, DefenceValue = 1.6f,
-                        Reserve = 1.5f, PerGarrison = 0.6f
+                        Reserve = 1.5f, PerGarrison = 0.6f, OwnSupplies = 2.2f
                     };
                 case PersonalityKind.Methodical:
                     return new Lean
@@ -123,7 +130,8 @@ namespace NOStrategicOverlay.Core
                 case PersonalityKind.Quartermaster:
                     return new Lean
                     {
-                        Margin = 1.1f, Patience = 1.2f, Reserve = 1.25f, SupportValue = 4f, SupportFirst = true
+                        Margin = 1.1f, Patience = 1.2f, Reserve = 1.25f, SupportValue = 4f, SupportFirst = true,
+                        Supplies = 1.75f, OwnSupplies = 2f, SupportFlights = 1, SupportDelay = 0f
                     };
                 default:
                     return null;
@@ -148,6 +156,10 @@ namespace NOStrategicOverlay.Core
             leaned.ReconShare *= lean.Recon;
             leaned.FactoryValue *= lean.Targets;
             leaned.ConvoyValue *= lean.Targets;
+            leaned.SupplyValue *= lean.Supplies;
+            leaned.DefendSupplyValue *= lean.OwnSupplies;
+            leaned.SupportFlights += lean.SupportFlights;
+            leaned.SupportFlightDelay *= lean.SupportDelay;
             leaned.AirDefencePenalty *= lean.UnderAir;
             leaned.CapAircraft += lean.Aircraft;
             leaned.StrikeAircraft += lean.Aircraft;
