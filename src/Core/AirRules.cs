@@ -23,6 +23,10 @@ namespace NOStrategicOverlay.Core
         public bool Cargo;
         /// <summary>Its cargo is vehicles that can take ground.</summary>
         public bool Vehicles;
+        /// <summary>Its cargo rearms vehicles, rearms ships, or repairs.</summary>
+        public bool Supply;
+        public bool NavalSupply;
+        public bool Repair;
         /// <summary>A drone of its own.</summary>
         public bool MountedUnit;
     }
@@ -89,6 +93,12 @@ namespace NOStrategicOverlay.Core
                     can |= AirCapability.Troops;
                 if (m.Cargo && m.Vehicles)
                     can |= AirCapability.Vehicles;
+                if (m.Cargo && m.Supply)
+                    can |= AirCapability.Supply;
+                if (m.Cargo && m.NavalSupply)
+                    can |= AirCapability.NavalSupply;
+                if (m.Cargo && m.Repair)
+                    can |= AirCapability.Repair;
                 if (AirToAir(m))
                     air++;
                 else if (Ground(m) || Radar(m))
@@ -100,10 +110,20 @@ namespace NOStrategicOverlay.Core
             return can;
         }
 
-        /// <summary>False for what only the game's own logistics should fly: rearming, repair, drones.</summary>
+        /// <summary>
+        /// Whether a loadout of the game's standard ones may be put up. One the game has switched off only if
+        /// it rearms vehicles: all such are, and without them nothing could.
+        /// </summary>
+        public static bool Accepts(bool disabled, AirCapability can)
+        {
+            return !disabled || (can & AirCapability.Supply) != 0;
+        }
+
+        /// <summary>False for drones and for cargo that nothing here has a use for.</summary>
         public static bool Usable(IEnumerable<MountFacts> mounts)
         {
-            return !mounts.Any(m => m != null && (m.MountedUnit || (m.Cargo && !m.Vehicles && !m.Troops)));
+            return !mounts.Any(m => m != null && (m.MountedUnit
+                || (m.Cargo && !m.Vehicles && !m.Troops && !m.Supply && !m.NavalSupply && !m.Repair)));
         }
 
         /// <summary>Loadouts for a type the game has none for, one for each thing it can be armed for.</summary>

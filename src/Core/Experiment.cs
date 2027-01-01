@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 // The order-holding experiment. To remove it, delete this file, its tests, src/Plugin/Experiment*.cs
 // and the two calls in Plugin.cs and OverlayHelper.cs.
@@ -28,6 +29,21 @@ namespace NOStrategicOverlay.Core
         Ignored
     }
 
+    /// <summary>What a press gives a unit: a place to go, the one target it may fire on, or none at all.</summary>
+    public enum StrikeOrder
+    {
+        Move,
+        Restrict,
+        HoldFire
+    }
+
+    public enum SupplyAction
+    {
+        Release,
+        HoldBack,
+        Buy
+    }
+
     public class OrderRecord
     {
         public OrderMethod Method { get; private set; }
@@ -41,6 +57,12 @@ namespace NOStrategicOverlay.Core
         public bool Flag
         {
             get { return Method != OrderMethod.Hold && OriginalFlag; }
+        }
+
+        /// <summary>What a ship's hold-position flag should read while this order stands.</summary>
+        public bool ShipHold
+        {
+            get { return Method == OrderMethod.Hold || OriginalFlag; }
         }
 
         public static OrderRecord Next(OrderRecord previous, OrderMethod method, bool currentFlag)
@@ -63,6 +85,43 @@ namespace NOStrategicOverlay.Core
             if (ctrl)
                 return ExperimentAction.Release;
             return shift ? ExperimentAction.Plain : ExperimentAction.Hold;
+        }
+
+        public static StrikeOrder StrikeOrderFor(ExperimentAction action, bool hasFireControl,
+            bool enemyUnderCursor)
+        {
+            if (!hasFireControl)
+                return StrikeOrder.Move;
+            if (action == ExperimentAction.Plain)
+                return StrikeOrder.HoldFire;
+            return enemyUnderCursor ? StrikeOrder.Restrict : StrikeOrder.Move;
+        }
+
+        /// <summary>Shift wins over Ctrl, so that a slip of the fingers never spends funds.</summary>
+        public static SupplyAction SupplyActionFor(bool shift, bool ctrl)
+        {
+            if (shift)
+                return SupplyAction.HoldBack;
+            return ctrl ? SupplyAction.Buy : SupplyAction.Release;
+        }
+
+        /// <summary>
+        /// The index of the name after <paramref name="last"/> in an ordinally sorted list, round to the start;
+        /// -1 in an empty one.
+        /// </summary>
+        public static int NextInCycle(IReadOnlyList<string> sorted, string last)
+        {
+            for (var i = 0; last != null && i < sorted.Count; i++)
+            {
+                if (string.CompareOrdinal(sorted[i], last) > 0)
+                    return i;
+            }
+            return sorted.Count > 0 ? 0 : -1;
+        }
+
+        public static bool Due(float last, float now, float period)
+        {
+            return now - last >= period;
         }
 
         public static bool Clashes(int key, int toggleKey, int dumpKey)

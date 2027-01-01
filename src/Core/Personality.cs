@@ -62,6 +62,15 @@ namespace NOStrategicOverlay.Core
             public float Recon = 1f;
             /// <summary>FactoryValue and ConvoyValue: the worth of targets no goal names.</summary>
             public float Targets = 1f;
+            /// <summary>SupplyValue: the worth of enemy depots, dumps and supply trucks.</summary>
+            public float Supplies = 1f;
+            /// <summary>RaidsBeforeBases.</summary>
+            public bool Raids;
+            /// <summary>DefendSupplyValue: the worth of our own.</summary>
+            public float OwnSupplies = 1f;
+            /// <summary>More supply and repair aircraft, and how long waiting before one.</summary>
+            public int SupportFlights;
+            public float SupportDelay = 1f;
             /// <summary>AirDefencePenalty: under 1 makes going in under air defences less attractive.</summary>
             public float UnderAir = 1f;
             /// <summary>More aircraft wanted on air cover, strikes and DEAD.</summary>
@@ -78,7 +87,39 @@ namespace NOStrategicOverlay.Core
             public float SupportValue = 1f;
             /// <summary>Rearm and repair jobs near the top of the task list.</summary>
             public bool SupportFirst;
+            /// <summary>ReleaseHold: how long vehicles to spare wait to leave together; 0 does not wait.</summary>
+            public float Hold = 1f;
+            /// <summary>ConvoyFloor: under 1 spends deeper into the funds.</summary>
+            public float Floor = 1f;
+            /// <summary>ConvoyInterval.</summary>
+            public float BuyEvery = 1f;
+            /// <summary>ConvoyTruckDelay.</summary>
+            public float TruckDelay = 1f;
+            /// <summary>ConvoyEarly.</summary>
+            public bool BuyEarly;
+            /// <summary>ConvoyOrder, or null to leave it.</summary>
+            public ConvoyKind[] Convoys;
+            /// <summary>Saturate: defended targets are left until the defences are gone.</summary>
+            public bool WaitsForSuppression;
+            /// <summary>SaturationMargin, or 0 to leave it.</summary>
+            public float Saturation;
+            /// <summary>AirWatch.</summary>
+            public float AirWatch = 1f;
+            /// <summary>ShipCaution.</summary>
+            public float Ships = 1f;
         }
+
+        private static readonly ConvoyKind[] ArmourFirst =
+            { ConvoyKind.Armour, ConvoyKind.Mechanised, ConvoyKind.AirDefence, ConvoyKind.Logistics };
+
+        private static readonly ConvoyKind[] AirDefenceFirst =
+            { ConvoyKind.AirDefence, ConvoyKind.Logistics, ConvoyKind.Armour, ConvoyKind.Mechanised };
+
+        private static readonly ConvoyKind[] MechanisedFirst =
+            { ConvoyKind.Mechanised, ConvoyKind.Armour, ConvoyKind.AirDefence, ConvoyKind.Logistics };
+
+        private static readonly ConvoyKind[] LogisticsFirst =
+            { ConvoyKind.Logistics, ConvoyKind.AirDefence, ConvoyKind.Armour, ConvoyKind.Mechanised };
 
         private static Lean Of(PersonalityKind kind)
         {
@@ -88,42 +129,55 @@ namespace NOStrategicOverlay.Core
                     return new Lean
                     {
                         Margin = 0.92f, AttackAt = 0.9f, Patience = 0.5f, Defend = 0.9f, Reserve = 0.5f,
-                        PerGarrison = 1.4f
+                        PerGarrison = 1.4f, Hold = 0f, Floor = 0.7f, BuyEvery = 0.67f, BuyEarly = true,
+                        Convoys = ArmourFirst, Saturation = 1f, Ships = 0.7f
                     };
                 case PersonalityKind.Cautious:
                     return new Lean
                     {
                         Margin = 1.1f, AttackAt = 1.05f, Patience = 1.2f, Defend = 1.1f, DefenceValue = 1.25f,
-                        Reserve = 1.25f, Recon = 1.3f
+                        Reserve = 1.25f, Recon = 1.3f, Hold = 1.5f, Floor = 1.3f, BuyEvery = 1.4f,
+                        Convoys = AirDefenceFirst, AirWatch = 2f, WaitsForSuppression = true, Ships = 1.35f
                     };
                 case PersonalityKind.AirFocused:
                     return new Lean
                     {
-                        Margin = 1.05f, Recon = 1.3f, Targets = 1.5f, UnderAir = 0.85f, Aircraft = 1
+                        Margin = 1.05f, Recon = 1.3f, Targets = 1.5f, UnderAir = 0.85f, Aircraft = 1,
+                        Convoys = AirDefenceFirst, AirWatch = 1.5f
                     };
                 case PersonalityKind.Raider:
-                    return new Lean { Targets = 3f, Exposure = 0.6f, Defend = 0.9f, PerGarrison = 1.4f };
+                    return new Lean
+                    {
+                        Targets = 3f, Supplies = 4f, Raids = true, Exposure = 0.6f, Defend = 0.9f, PerGarrison = 1.4f,
+                        Floor = 0.8f, BuyEvery = 0.8f, Convoys = MechanisedFirst
+                    };
                 case PersonalityKind.Fortress:
                     return new Lean
                     {
                         Margin = 1.2f, AttackAt = 1.1f, Patience = 1.5f, Defend = 1.2f, DefenceValue = 1.6f,
-                        Reserve = 1.5f, PerGarrison = 0.6f
+                        Reserve = 1.5f, PerGarrison = 0.6f, OwnSupplies = 2.2f, Hold = 2.5f, Floor = 1.2f,
+                        Convoys = AirDefenceFirst, AirWatch = 2f, Ships = 1.4f
                     };
                 case PersonalityKind.Methodical:
                     return new Lean
                     {
-                        Margin = 1.05f, Recon = 1.6f, UnderAir = 0.7f, Suppress = 1.5f, Heavy = 0.6f
+                        Margin = 1.05f, Recon = 1.6f, UnderAir = 0.7f, Suppress = 1.5f, Heavy = 0.6f,
+                        Hold = 2.5f, Floor = 1.2f, BuyEvery = 1.4f, Convoys = AirDefenceFirst, AirWatch = 1.5f,
+                        WaitsForSuppression = true
                     };
                 case PersonalityKind.Gambler:
                     return new Lean
                     {
                         Margin = 0.8f, AttackAt = 0.85f, Patience = 0.4f, Reserve = 0f, PerGarrison = 2f,
-                        NearEqual = 0.75f
+                        NearEqual = 0.75f, Hold = 0f, Floor = 0.4f, BuyEvery = 0.6f, BuyEarly = true,
+                        Convoys = ArmourFirst, Saturation = 1f, Ships = 0.6f
                     };
                 case PersonalityKind.Quartermaster:
                     return new Lean
                     {
-                        Margin = 1.1f, Patience = 1.2f, Reserve = 1.25f, SupportValue = 4f, SupportFirst = true
+                        Margin = 1.1f, Patience = 1.2f, Reserve = 1.25f, SupportValue = 4f, SupportFirst = true,
+                        Supplies = 1.75f, OwnSupplies = 2f, SupportFlights = 1, SupportDelay = 0f,
+                        Floor = 0.8f, BuyEvery = 0.8f, TruckDelay = 0f, Convoys = LogisticsFirst
                     };
                 default:
                     return null;
@@ -148,6 +202,11 @@ namespace NOStrategicOverlay.Core
             leaned.ReconShare *= lean.Recon;
             leaned.FactoryValue *= lean.Targets;
             leaned.ConvoyValue *= lean.Targets;
+            leaned.SupplyValue *= lean.Supplies;
+            leaned.DefendSupplyValue *= lean.OwnSupplies;
+            leaned.RaidsBeforeBases |= lean.Raids;
+            leaned.SupportFlights += lean.SupportFlights;
+            leaned.SupportFlightDelay *= lean.SupportDelay;
             leaned.AirDefencePenalty *= lean.UnderAir;
             leaned.CapAircraft += lean.Aircraft;
             leaned.StrikeAircraft += lean.Aircraft;
@@ -159,6 +218,17 @@ namespace NOStrategicOverlay.Core
             leaned.NearEqual *= lean.NearEqual;
             leaned.SupportValue *= lean.SupportValue;
             leaned.SupportFirst |= lean.SupportFirst;
+            leaned.ReleaseHold *= lean.Hold;
+            leaned.ConvoyFloor *= lean.Floor;
+            leaned.ConvoyInterval *= lean.BuyEvery;
+            leaned.ConvoyTruckDelay *= lean.TruckDelay;
+            leaned.ConvoyEarly |= lean.BuyEarly;
+            leaned.ConvoyOrder = lean.Convoys ?? leaned.ConvoyOrder;
+            leaned.AirWatch *= lean.AirWatch;
+            leaned.ShipCaution *= lean.Ships;
+            leaned.Saturate &= !lean.WaitsForSuppression;
+            if (lean.Saturation > 0f)
+                leaned.SaturationMargin = lean.Saturation;
             return leaned;
         }
 

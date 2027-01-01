@@ -94,6 +94,9 @@ namespace NOStrategicOverlay
         {
             if (vehicle.GetHoldPosition() || OrderExperiment.Holds(vehicle))
                 return true;
+            // A strategic launcher is in reach of anything from where it stands, and fires only standing.
+            if (Plugin.Launchers.Value && LauncherPatch.Installed && LauncherRunner.Strategic(vehicle))
+                return true;
             var waypoints = WaypointsField == null ? null : WaypointsField.GetValue(vehicle) as ICollection;
             if (waypoints != null && waypoints.Count > 0)
                 return true;
@@ -133,6 +136,46 @@ namespace NOStrategicOverlay
         public static List<SupportNeed> Needs(FactionHQ hq, List<MissionSite> sites, float radius)
         {
             return SupportNeeds.From(Waiting(hq), Damaged(hq), sites, hq.faction.factionName, radius);
+        }
+
+        /// <summary>
+        /// Where a ground unit or building waits for ammunition with no truck assigned to it, while every truck
+        /// of the side is busy or out of action; else null. The controller's missions say who serves whom: a
+        /// truck on its way still calls itself available.
+        /// </summary>
+        public static MapPoint? TruckNeed(FactionHQ hq)
+        {
+            var controller = hq.RearmMissionController;
+            if (controller == null)
+                return null;
+            var served = new HashSet<Unit>();
+            var busy = new HashSet<Rearmer>();
+            foreach (var mission in controller.Missions)
+            {
+                if (mission.Rearmer == null)
+                    continue;
+                served.Add(mission.Requester);
+                busy.Add(mission.Rearmer);
+            }
+            Unit waiting = null;
+            foreach (var unit in controller.UnitsNeedingRearm)
+            {
+                if (unit != null && !unit.disabled && !(unit is Aircraft) && !(unit is Ship) && !served.Contains(unit))
+                {
+                    waiting = unit;
+                    break;
+                }
+            }
+            if (waiting == null)
+                return null;
+            foreach (var unit in UnitRegistry.allUnits)
+            {
+                Rearmer truck;
+                if (unit is GroundVehicle && !unit.disabled && unit.NetworkHQ == hq && unit.TryGetComponent(out truck)
+                    && !truck.Naval && truck.AvailableForMission && truck.Capacity > 0f && !busy.Contains(truck))
+                    return null;
+            }
+            return ToPoint(waiting.GlobalPosition());
         }
 
         private static List<RearmWait> Waiting(FactionHQ hq)

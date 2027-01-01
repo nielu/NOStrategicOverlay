@@ -12,7 +12,8 @@ namespace NOStrategicOverlay
 {
     /// <summary>
     /// Temporary test harness: does an order given by a mod stick? Orders the units selected on the map to the
-    /// cursor and logs what becomes of the order. Host only, off by default.
+    /// cursor and logs what becomes of the order, restricts what launchers and ship missiles fire on, and
+    /// releases and buys vehicles. Host only, off by default. Its parts fail one by one.
     /// </summary>
     internal static partial class OrderExperiment
     {
@@ -48,10 +49,10 @@ namespace NOStrategicOverlay
 
         private static readonly Dictionary<Unit, Tracked> Orders = new Dictionary<Unit, Tracked>();
 
-        /// <summary>The unit is under an order of the harness.</summary>
+        /// <summary>The unit is one the harness is watching, so the commander leaves it alone.</summary>
         internal static bool Holds(Unit unit)
         {
-            return Orders.ContainsKey(unit);
+            return Orders.ContainsKey(unit) || Restrictions.ContainsKey(unit) || Watched(unit);
         }
         private static readonly List<Tracked> Scratch = new List<Tracked>();
         private static readonly Dictionary<Type, FieldInfo> TargetFields = new Dictionary<Type, FieldInfo>();
@@ -70,7 +71,11 @@ namespace NOStrategicOverlay
         private static FieldInfo deployRangeField;
         private static FieldInfo pilotDestinationField;
 
+        /// <summary>The harness is enabled.</summary>
+        private static bool on;
+        /// <summary>Orders work.</summary>
         private static bool ready;
+        private static readonly ErrorThrottle Errors = new ErrorThrottle();
         private static object mission;
         private static double missionStart;
         private static float nextPoll;
@@ -84,11 +89,22 @@ namespace NOStrategicOverlay
                 "Order to the cursor; with Shift the plain order only; with Ctrl release all");
             contactKm = config.Bind("Experiment", "ContactKm", 10f,
                 "An aircraft sent to a point ignores targets farther than this (km)");
+            supplyKey = config.Bind("Experiment", "SupplyKey", KeyCode.F9,
+                "Release one vehicle from stock at the depot nearest the cursor; with Shift hold back the game's "
+                    + "own releases; with Ctrl buy the next convoy");
             if (!enabled.Value)
                 return;
+            on = true;
+            BindOrders();
+            BindStrikes();
+            BindSupply();
+        }
+
+        private static void BindOrders()
+        {
             if (ExperimentRules.Clashes((int)key.Value, (int)Plugin.ToggleKey.Value, (int)Plugin.DumpKey.Value))
             {
-                Plugin.Log.LogWarning(Tag + "off: Key " + key.Value + " is already used by the overlay");
+                Plugin.Log.LogWarning(Tag + "orders off: Key " + key.Value + " is already used by the overlay");
                 return;
             }
 
@@ -109,7 +125,7 @@ namespace NOStrategicOverlay
             }
             catch (Exception e)
             {
-                Plugin.Log.LogWarning(Tag + "off: " + e);
+                Plugin.Log.LogWarning(Tag + "orders off: " + e);
             }
         }
 
@@ -123,20 +139,57 @@ namespace NOStrategicOverlay
 
         public static void Update()
         {
-            if (!ready)
+            if (!on)
                 return;
-            if (Orders.Count > 0 && MissionChanged())
-                Clear("mission changed");
-            if (Input.GetKeyDown(key.Value))
+            Guard("mission change", ResetOnNewMission);
+            if (ready)
             {
-                var action = ExperimentRules.ActionFor(
-                    Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift),
-                    Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl));
-                if (action == ExperimentAction.Release)
-                    Clear("released by key");
-                else
-                    OrderSelected(action == ExperimentAction.Hold ? OrderMethod.Hold : OrderMethod.Plain);
+                Guard("order key", ReadOrderKey);
+                Guard("orders", PollOrders);
+                Guard("targets", PollStrikes);
             }
+            Guard("supply key", ReadSupplyKey);
+            Guard("releases", PollReleases);
+            Guard("funds", LogSides);
+        }
+
+        /// <summary>A failure in one part must not stop the others.</summary>
+        private static void Guard(string part, Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (Exception e)
+            {
+                if (Errors.ShouldLog(part + e.Message, Time.unscaledTime))
+                    Plugin.Log.LogError(Tag + part + " failed: " + e);
+            }
+        }
+
+        private static bool Shift()
+        {
+            return Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift);
+        }
+
+        private static bool Ctrl()
+        {
+            return Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+        }
+
+        private static void ReadOrderKey()
+        {
+            if (!Input.GetKeyDown(key.Value))
+                return;
+            var action = ExperimentRules.ActionFor(Shift(), Ctrl());
+            if (action == ExperimentAction.Release)
+                Clear("released by key");
+            else
+                OrderSelected(action == ExperimentAction.Hold ? OrderMethod.Hold : OrderMethod.Plain);
+        }
+
+        private static void PollOrders()
+        {
             if (Orders.Count == 0 || Time.unscaledTime < nextPoll)
                 return;
             nextPoll = Time.unscaledTime + PollSeconds;
@@ -144,6 +197,23 @@ namespace NOStrategicOverlay
             if (status)
                 nextStatus = Time.unscaledTime + StatusSeconds;
             Poll(status);
+        }
+
+        private static void ResetOnNewMission()
+        {
+            var state = Orders.Count > 0 || Restrictions.Count > 0 || SupplyState();
+            if (!state || !MissionChanged())
+                return;
+            if (Orders.Count > 0 || Restrictions.Count > 0)
+                Clear("mission changed");
+            ResetSupply();
+        }
+
+        /// <summary>Which mission what the harness holds belongs to.</summary>
+        private static void Remember()
+        {
+            mission = MissionManager.CurrentMission;
+            missionStart = NetworkSceneSingleton<MissionManager>.i.multiplayerStartTime;
         }
 
         private static bool MissionChanged()
@@ -177,8 +247,8 @@ namespace NOStrategicOverlay
                 return;
             }
 
-            mission = MissionManager.CurrentMission;
-            missionStart = NetworkSceneSingleton<MissionManager>.i.multiplayerStartTime;
+            ResetOnNewMission();
+            Remember();
             var enemy = EnemyUnderCursor(hq);
             Info(label + " order: selected=" + map.selectedIcons.Count + " cursor=" + Place(cursor)
                 + " enemyUnderCursor=" + (enemy != null ? Describe(enemy) : "none"));
@@ -198,6 +268,8 @@ namespace NOStrategicOverlay
                     var vehicle = unit as GroundVehicle;
                     var ship = unit as Ship;
                     var aircraft = unit as Aircraft;
+                    if (TryStrikeOrder(unit, method, enemy))
+                        continue;
                     if (vehicle != null)
                         OrderVehicle(vehicle, method, cursor);
                     else if (ship != null)
@@ -288,19 +360,22 @@ namespace NOStrategicOverlay
                 Info("skip " + Describe(ship) + ": no ShipAI");
                 return;
             }
+            FleetRunner.Surrender(ship);
             var previous = Forget(ship);
-            var record = OrderRecord.Next(previous != null ? previous.Record : null, method, false);
+            var holding = ship.holdPosition;
+            var record = OrderRecord.Next(previous != null ? previous.Record : null, method, holding);
             var commanded = (bool)shipCommandedField.GetValue(ai);
             var before = (GlobalPosition)shipDestinationField.GetValue(ai);
             ship.UnitCommand.SetDestination(point, playerCommand: false);
             var tracked = Track(ship, record, point, before, (GlobalPosition)shipDestinationField.GetValue(ai));
+            ship.SetHoldPosition(record.ShipHold);
 
             var follower = ship.IsUnitGroupFollower();
             Info("order " + Describe(ship) + " method=" + method + " ai=" + ai.GetType().Name
                 + " state=" + ai.state + " ordered=" + Place(point) + " destination=" + Place(tracked.Accepted)
                 + " accepted=" + tracked.WasAccepted + " offOrdered=" + Number(Off(point, tracked.Accepted))
                 + " dist=" + Number(Off(ship.GlobalPosition(), point)) + " commandedBefore=" + commanded
-                + " hold=" + ship.holdPosition + " groupFollower=" + follower);
+                + " hold=" + holding + "->" + ship.holdPosition + " groupFollower=" + follower);
             if (!tracked.WasAccepted)
                 Info("ignored " + Describe(ship) + ": destination unchanged, groupFollower=" + follower);
         }
@@ -551,12 +626,12 @@ namespace NOStrategicOverlay
 
         private static void Clear(string why)
         {
-            if (Orders.Count == 0)
+            if (Orders.Count == 0 && Restrictions.Count == 0)
             {
                 Info(why + ": nothing was ordered");
                 return;
             }
-            Info(why + ": " + Orders.Count + " units");
+            Info(why + ": " + Orders.Count + " orders, " + Restrictions.Count + " fire restrictions");
             var sameMission = !MissionChanged();
             foreach (var tracked in Orders.Values)
             {
@@ -565,6 +640,7 @@ namespace NOStrategicOverlay
                     Restore(tracked);
             }
             Orders.Clear();
+            ClearStrikes();
         }
 
         private static void Restore(Tracked tracked)
@@ -573,7 +649,13 @@ namespace NOStrategicOverlay
                 return;
             var vehicle = tracked.Unit as GroundVehicle;
             var aircraft = tracked.Unit as Aircraft;
-            if (vehicle != null)
+            var ship = tracked.Unit as Ship;
+            if (ship != null)
+            {
+                ship.SetHoldPosition(tracked.Record.OriginalFlag);
+                Info("restored " + tracked.Name + " holdPosition=" + tracked.Record.OriginalFlag);
+            }
+            else if (vehicle != null)
             {
                 navigateField.SetValue(vehicle, tracked.Record.OriginalFlag);
                 Info("restored " + tracked.Name + " navigateToObjectives=" + tracked.Record.OriginalFlag);

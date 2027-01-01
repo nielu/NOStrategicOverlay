@@ -38,7 +38,8 @@ namespace NOStrategicOverlay.Core
             if (now - takenAt > planLife)
                 return directed;
             var able = flying.Where(u => !u.Spent && (u.Can & AirCapability.Nuclear) == 0).ToList();
-            foreach (var mission in missions)
+            // The game's own transport pilots pick where supplies and repairs go.
+            foreach (var mission in missions.Where(m => !AirChooser.Supports(m.Kind)))
             {
                 if (mission.Members.Count > 0 && mission.Members.All(destroyed))
                     continue;

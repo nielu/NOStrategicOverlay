@@ -11,7 +11,10 @@ namespace NOStrategicOverlay
     /// </summary>
     internal static class IntelReader
     {
+        /// <summary>Longer ago than this an aircraft is somewhere else.</summary>
+        private const float AircraftSeconds = 60f;
         private static readonly HashSet<string> Logged = new HashSet<string>();
+        private static readonly HashSet<string> SupplyTypes = new HashSet<string>();
 
         public static bool TryRead(FactionHQ hq, out SideReading reading)
         {
@@ -36,9 +39,14 @@ namespace NOStrategicOverlay
                     if (!info.TryGetUnit(out unit) || unit == null || unit.disabled || unit.definition == null)
                         continue;
                     UnitClass kind;
-                    if (unit.NetworkHQ == null || unit.NetworkHQ == hq || !TryClass(unit, out kind)
-                        || kind == UnitClass.Aircraft)
+                    if (unit.NetworkHQ == null || unit.NetworkHQ == hq || !TryClass(unit, out kind))
                         continue;
+                    if (kind == UnitClass.Aircraft)
+                    {
+                        if (Time.timeSinceLevelLoad - info.lastSpottedTime <= AircraftSeconds)
+                            reading.Aircraft.Add(ToPoint(info.lastKnownPosition));
+                        continue;
+                    }
                     reading.Contacts.Add(new Contact
                     {
                         Id = IdOf(unit),
@@ -50,6 +58,7 @@ namespace NOStrategicOverlay
                         GroundRange = GroundRangeOf(unit),
                         AirRange = unit.GetMaxRangeAntiAir(),
                         Radar = unit.radar is Radar,
+                        Supply = IsSupplyNode(unit),
                         LastSeen = info.lastSpottedTime
                     });
                 }
@@ -76,6 +85,7 @@ namespace NOStrategicOverlay
                         Class = kind,
                         Strength = StrengthOf(unit, unit.CaptureStrength),
                         Position = ToPoint(unit.GlobalPosition()),
+                        Supply = IsSupplyNode(unit),
                         // The game gives km/h.
                         TopSpeed = unit is GroundVehicle ? unit.GetTopSpeed() / 3.6f : 0f
                     });
@@ -84,6 +94,42 @@ namespace NOStrategicOverlay
                 {
                     LogOnce(e);
                 }
+            }
+        }
+
+        /// <summary>
+        /// A vehicle depot, an ammunition dump or bunker, or a supply truck. Factories are sites of their own.
+        /// False if it cannot be told, so that it counts as before.
+        /// </summary>
+        private static bool IsSupplyNode(Unit unit)
+        {
+            try
+            {
+                bool found;
+                if (unit is Building)
+                {
+                    var definition = unit.definition as BuildingDefinition;
+                    var type = definition == null ? (BuildingType?)null : definition.buildingType;
+                    VehicleDepot depot;
+                    Rearmer rearmer;
+                    found = type != BuildingType.HGR && (type == BuildingType.DEP || type == BuildingType.AMMO
+                        || unit.TryGetComponent(out depot) || unit.TryGetComponent(out rearmer));
+                }
+                else
+                {
+                    Rearmer rearmer;
+                    found = unit is GroundVehicle && (unit.TryGetComponent(out rearmer)
+                        || unit.GetComponentInChildren<RearmVehicleAI>(true) != null);
+                }
+                if (found && SupplyTypes.Add(unit.definition.unitName))
+                    Plugin.Log.LogInfo("[supply] " + unit.definition.unitName + " counts as a supply node");
+                return found;
+            }
+            catch (Exception e)
+            {
+                if (Logged.Add("supply: " + e.Message))
+                    Plugin.Log.LogWarning("[supply] a unit cannot be told from the others: " + e);
+                return false;
             }
         }
 

@@ -10,6 +10,7 @@ namespace NOStrategicOverlay.Core
         private const float PathStep = 1000f;
         /// <summary>Enemies this close to the target are its defenders, not something on the way.</summary>
         private const float PathEnd = 9000f;
+        private const string Unreachable = "no free vehicle can reach it";
 
         /// <summary>
         /// Scored with the nearest vehicles, wherever they are now assigned: a score that leaned towards an
@@ -35,6 +36,8 @@ namespace NOStrategicOverlay.Core
                 situation.Input.Distances, unit => 1f))
             {
                 candidate.Block = Short(situation, candidate, pool);
+                // More vehicles would not help against water or mountains.
+                candidate.TooFew = situation.Commandable.Count == 0 || candidate.Block != Unreachable;
                 return;
             }
             var available = pool.Sum(u => u.Strength.AntiArmour);
@@ -104,7 +107,7 @@ namespace NOStrategicOverlay.Core
             var reachable = pool.Where(u => !float.IsPositiveInfinity(Travel.Seconds(
                 situation.Input.Distances.Route(u.Position, candidate.Position), u.TopSpeed))).ToList();
             if (reachable.Count == 0)
-                return "no free vehicle can reach it";
+                return Unreachable;
             if (candidate.NeedsCapture && reachable.All(u => u.Strength.Capture <= 0f))
                 return "no free vehicle that can capture";
             return string.Format(

@@ -15,10 +15,14 @@ namespace NOStrategicOverlay.Core
         AntiAir = 16,
         Troops = 32,
         Vehicles = 64,
-        Nuclear = 128
+        Nuclear = 128,
+        /// <summary>Cargo that rearms vehicles, ships, or repairs buildings.</summary>
+        Supply = 256,
+        NavalSupply = 512,
+        Repair = 1024
     }
 
-    public enum AirMissionKind { Cap, Strike, Dead, Sead, Recon, Transport }
+    public enum AirMissionKind { Cap, Strike, Dead, Sead, Recon, Transport, Supply, NavalSupply, Repair }
 
     public class AirLoadout
     {
@@ -48,11 +52,28 @@ namespace NOStrategicOverlay.Core
     public static class AirChooser
     {
         private const AirCapability Cargo = AirCapability.Troops | AirCapability.Vehicles;
+        private const AirCapability Support =
+            AirCapability.Supply | AirCapability.NavalSupply | AirCapability.Repair;
 
         /// <summary>Whether something that can do this is any use on the mission.</summary>
         public static bool Serves(AirCapability can, AirMissionKind kind)
         {
-            return (can & AirCapability.Nuclear) == 0 && Wanted(kind).Any(wanted => wanted(can));
+            if ((can & AirCapability.Nuclear) != 0 || (!Supports(kind) && (can & Support) != 0))
+                return false;
+            return Wanted(kind).Any(wanted => wanted(can));
+        }
+
+        /// <summary>A supply or repair run, which the game's own pilots fly.</summary>
+        public static bool Supports(AirMissionKind kind)
+        {
+            return kind == AirMissionKind.Supply || kind == AirMissionKind.NavalSupply
+                || kind == AirMissionKind.Repair;
+        }
+
+        /// <summary>It carries supplies or repairs, so it is for nothing else.</summary>
+        public static bool Carries(AirCapability can)
+        {
+            return (can & Support) != 0;
         }
 
         /// <summary>What will do, the best first.</summary>
@@ -69,6 +90,9 @@ namespace NOStrategicOverlay.Core
                     return new[] { All(AirCapability.Jam | AirCapability.AntiRadar), All(AirCapability.Jam) };
                 case AirMissionKind.Transport:
                     return new[] { All(AirCapability.Vehicles), All(AirCapability.Troops) };
+                case AirMissionKind.Supply: return new[] { All(AirCapability.Supply) };
+                case AirMissionKind.NavalSupply: return new[] { All(AirCapability.NavalSupply) };
+                case AirMissionKind.Repair: return new[] { All(AirCapability.Repair) };
                 default:
                     return new Func<AirCapability, bool>[] { can => (can & Cargo) == 0, can => true };
             }
@@ -88,7 +112,7 @@ namespace NOStrategicOverlay.Core
                 .Where(t => t.Available > 0 && (t.Range <= 0f || distance <= t.Range))
                 .OrderBy(t => t.Id, StringComparer.Ordinal)
                 .SelectMany(t => t.Loadouts
-                    .Where(l => (l.Can & AirCapability.Nuclear) == 0)
+                    .Where(l => Serves(l.Can, kind))
                     .OrderBy(l => l.Id, StringComparer.Ordinal)
                     .Select(l => new { Type = t, Loadout = l }))
                 .ToList();
@@ -115,6 +139,8 @@ namespace NOStrategicOverlay.Core
         public bool Spent;
         /// <summary>The MissionKey of the spawn it came from, or null.</summary>
         public string SpawnedFor;
+        /// <summary>Spawned and not yet there: its Id will change.</summary>
+        public bool Coming;
     }
 
     /// <summary>The air force a side may direct.</summary>
@@ -129,5 +155,9 @@ namespace NOStrategicOverlay.Core
         public List<AirUnit> Flying = new List<AirUnit>();
         /// <summary>What can be spawned now.</summary>
         public List<AircraftType> Types = new List<AircraftType>();
+        /// <summary>Where a vehicle or a ship waits for ammo and a base for repair, or null.</summary>
+        public MapPoint? Rearm;
+        public MapPoint? NavalRearm;
+        public MapPoint? Repair;
     }
 }

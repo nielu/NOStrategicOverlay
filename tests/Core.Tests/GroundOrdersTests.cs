@@ -83,6 +83,30 @@ namespace NOStrategicOverlay.Core.Tests
         }
 
         [Fact]
+        public void An_order_says_why_the_unit_is_wanted_there()
+        {
+            Unit("a", 0f);
+            Unit("b", 0f);
+            Unit("c", 0f);
+            var plan = new Plan();
+            plan.Operations.Add(Attack(Phase.Gather, Assembly, "a"));
+            plan.Operations.Add(new Operation
+            {
+                Kind = OperationKind.Defend, TargetId = "E", Position = East, Units = new List<string> { "b" }
+            });
+            plan.Garrisons["W"] = new List<string> { "c" };
+            orders.Update(plan, parks, Read);
+
+            Assert.Equal(
+                new[] { "a Capture:T", "b Defend:E", "c Garrison:W" },
+                Drain(0f).Select(o => o.Id + " " + o.Why).OrderBy(o => o));
+
+            // No longer in the plan: each goes to the nearest base.
+            orders.Update(new Plan(), parks, Read);
+            Assert.All(Drain(45f), o => Assert.Equal("home", o.Why));
+        }
+
+        [Fact]
         public void A_unit_spoken_for_is_never_ordered()
         {
             Unit("a", 0f, free: false);

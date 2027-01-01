@@ -2,7 +2,8 @@
 
 A BepInEx 5 mod for Nuclear Option. It draws the strategic state of each site on the full-screen map and, on the
 host, runs an AI commander for each side that plans a campaign from the mission's objectives, puts up tasks for
-players, pays for them, and directs idle ground vehicles and AI aircraft.
+players, pays for them, directs idle ground vehicles, warships and AI aircraft, releases and buys
+reinforcements and chooses what long-range missiles fire on.
 
 The commander, its personalities and its tasks are described in [docs/wiki.md](docs/wiki.md).
 
@@ -83,7 +84,8 @@ With `ObjectiveTab = true` the OBJ tab of the map screen gains:
 
 It runs on the host. A commander for each side reads the mission, what its side has spotted and its own
 units, and makes a plan about every `TickSeconds`. The plan becomes a task board for the side's players, and
-both sides' idle vehicles and AI aircraft carry it out.
+both sides' idle vehicles, warships and AI aircraft carry it out. Supply, reinforcements, missiles and ships are
+described in [docs/wiki.md](docs/wiki.md).
 
 - **Personality:** each side's commander has one, drawn at random unless chosen in the mission setup
   (`Customize`, the faction tab, the dropdown under the faction one).
@@ -123,7 +125,7 @@ With `[Commander] GiveOrders = true` the host's commanders order idle ground veh
   **Recon:** one vehicle drives to the target. Garrisons go to their base. A vehicle the commander has moved
   and no longer needs drives to the nearest own base and waits; one it never moved is left to the game.
 - **Artillery** is only told to fire on the main attack's target; without one it chooses for itself.
-- **Never ordered:** vehicles a player deployed or slung, vehicles that hold position, have mission waypoints, are in a formation, are under a
+- **Never ordered:** strategic missile launchers (with `Launchers` on), vehicles a player deployed or slung, vehicles that hold position, have mission waypoints, are in a formation, are under a
   player's or the mission's order, rearm, repair or collect wrecks, or had their own objective-seeking off.
 - **A player's order wins.** The vehicle is given back at once and left alone until it has arrived and stands.
 - A vehicle that makes no progress for 3 minutes, or whose order something else keeps replacing, is left
@@ -155,6 +157,11 @@ With `[Commander] GiveOrders = true` the host's commanders order idle ground veh
 | `TickSeconds` (section `Advisor`) | `45` | Seconds between plans, 10 to 600 |
 | `GiveOrders` (section `Commander`) | `true` | As host: order idle ground vehicles of both sides |
 | `DirectAircraft` (section `Commander`) | `true` | As host: choose which AI aircraft the game puts up for both sides, within its limits, and send them on their missions |
+| `Supply` (section `Commander`) | `true` | As host: attack enemy supplies, defend your own and fly supply and repair runs (the runs need `DirectAircraft`) |
+| `Reinforcements` (section `Commander`) | `true` | As host: choose which spare vehicles leave the depots, when and where |
+| `BuyConvoys` (section `Commander`) | `true` | As host: buy convoys with the side's funds; needs `Reinforcements` |
+| `Launchers` (section `Commander`) | `true` | As host: choose what ballistic launchers and warships' missiles fire on |
+| `Ships` (section `Commander`) | `true` | As host: place idle warships |
 | `Tacview` (section `Commander`) | `true` | As host: write the commanders' intent into the game's Tacview recording |
 | `BoscaliPersonality`, `PrimevaPersonality` (section `Commander`) | `Random` | That side's commander; also set in the mission setup, applied at mission start |
 | `Enabled` (section `Tasks`) | `true` | As host: put up tasks and pay for finished ones |
@@ -185,7 +192,8 @@ game's limit and a warning is logged.
 
 ## Order experiment
 
-A debug tool, off by default (`[Experiment] Enabled`), that orders selected units with F8.
+A debug tool, off by default (`[Experiment] Enabled`), host only: F8 orders selected units or restricts what launchers
+and ship missiles fire on, F9 releases and buys vehicles.
 
 ## Build and deploy
 

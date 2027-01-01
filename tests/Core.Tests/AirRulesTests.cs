@@ -80,7 +80,7 @@ namespace NOStrategicOverlay.Core.Tests
         }
 
         [Fact]
-        public void Rearming_and_repair_cargo_is_not_for_the_commander()
+        public void Unknown_cargo_and_drones_are_not_for_the_commander()
         {
             Assert.False(AirRules.Usable(new[] { new MountFacts { Cargo = true } }));
             Assert.False(AirRules.Usable(new[] { new MountFacts { MountedUnit = true } }));

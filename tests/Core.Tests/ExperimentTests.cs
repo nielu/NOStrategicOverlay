@@ -120,5 +120,71 @@ namespace NOStrategicOverlay.Core.Tests
         {
             Assert.Equal(dropped, ExperimentRules.DropTarget(hasTarget, distance, 10000f));
         }
+
+        [Theory]
+        // A held ship also gets the game's hold-position flag, whatever it was before.
+        [InlineData(OrderMethod.Hold, false, true)]
+        [InlineData(OrderMethod.Hold, true, true)]
+        // The control group keeps the ship's own.
+        [InlineData(OrderMethod.Plain, false, false)]
+        [InlineData(OrderMethod.Plain, true, true)]
+        public void A_held_ship_also_holds_position(OrderMethod method, bool original, bool expected)
+        {
+            Assert.Equal(expected, OrderRecord.Next(null, method, original).ShipHold);
+        }
+
+        [Theory]
+        [InlineData(ExperimentAction.Hold, true, true, StrikeOrder.Restrict)]
+        // Open ground is the drive order as before.
+        [InlineData(ExperimentAction.Hold, true, false, StrikeOrder.Move)]
+        [InlineData(ExperimentAction.Plain, true, true, StrikeOrder.HoldFire)]
+        [InlineData(ExperimentAction.Plain, true, false, StrikeOrder.HoldFire)]
+        [InlineData(ExperimentAction.Hold, false, true, StrikeOrder.Move)]
+        [InlineData(ExperimentAction.Plain, false, true, StrikeOrder.Move)]
+        public void A_unit_with_fire_control_is_given_targets_instead_of_a_point(
+            ExperimentAction action, bool hasFireControl, bool enemyUnderCursor, StrikeOrder expected)
+        {
+            Assert.Equal(expected, ExperimentRules.StrikeOrderFor(action, hasFireControl, enemyUnderCursor));
+        }
+
+        [Theory]
+        [InlineData(false, false, SupplyAction.Release)]
+        [InlineData(true, false, SupplyAction.HoldBack)]
+        [InlineData(false, true, SupplyAction.Buy)]
+        // Both at once never spends funds.
+        [InlineData(true, true, SupplyAction.HoldBack)]
+        public void Modifiers_choose_the_supply_action(bool shift, bool ctrl, SupplyAction expected)
+        {
+            Assert.Equal(expected, ExperimentRules.SupplyActionFor(shift, ctrl));
+        }
+
+        [Theory]
+        [InlineData(null, 0)]
+        [InlineData("AA", 1)]
+        [InlineData("Radar", 2)]
+        // Round to the start.
+        [InlineData("Tank", 0)]
+        // The type last released has run out.
+        [InlineData("Mortar", 1)]
+        public void Each_release_takes_the_next_type_in_stock(string last, int expected)
+        {
+            Assert.Equal(expected, ExperimentRules.NextInCycle(new[] { "AA", "Radar", "Tank" }, last));
+        }
+
+        [Fact]
+        public void No_stock_has_no_next_type()
+        {
+            Assert.Equal(-1, ExperimentRules.NextInCycle(new string[0], "AA"));
+        }
+
+        [Theory]
+        // Never yet, then only once the period has passed.
+        [InlineData(float.NegativeInfinity, 5f, true)]
+        [InlineData(5f, 64f, false)]
+        [InlineData(5f, 65f, true)]
+        public void Funds_are_logged_once_a_minute(float last, float now, bool due)
+        {
+            Assert.Equal(due, ExperimentRules.Due(last, now, 60f));
+        }
     }
 }

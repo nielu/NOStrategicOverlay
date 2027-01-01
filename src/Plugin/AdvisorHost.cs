@@ -15,7 +15,9 @@ namespace NOStrategicOverlay
     /// <summary>
     /// Runs both sides' commanders on the host, one step a frame, and holds their plans and task boards.
     /// What it does to the game: orders idle vehicles (GroundOrderRunner), chooses the AI aircraft that are put
-    /// up and where they fly (AirCommand, AirPilots), pays for finished tasks and tells those paid.
+    /// up and where they fly (AirCommand, AirPilots), releases vehicles from the depots and buys convoys
+    /// (ReinforcementRunner), chooses what long-range missiles are for (LauncherRunner), places idle warships
+    /// (FleetRunner), pays for finished tasks and tells those paid.
     /// </summary>
     internal class AdvisorHost
     {
@@ -55,10 +57,15 @@ namespace NOStrategicOverlay
             public bool Mapped;
             public Plan Plan;
             public string Signature;
+            /// <summary>What was last logged about supplies.</summary>
+            public string Supplies = "";
             public TaskBoard Board;
             public TaskJudge Judge;
             public GroundOrderRunner Orders;
             public readonly AirCommand Air = new AirCommand();
+            public ReinforcementRunner Reinforce;
+            public LauncherRunner Launch;
+            public FleetRunner Ships;
         }
 
         private readonly AdvisorSchedule schedule = new AdvisorSchedule();
@@ -88,6 +95,7 @@ namespace NOStrategicOverlay
         private float nextCheck;
         private float nextOrder;
         private float nextSteer;
+        private int shipTurn;
         private float nextTacview;
         private int nextSide;
         private readonly TacviewLog tacview = new TacviewLog();
@@ -101,6 +109,8 @@ namespace NOStrategicOverlay
             BoardServer.Host = this;
             TaskHooks.Host = this;
             AirSpawnPatch.Host = this;
+            ReinforcementPatch.Host = this;
+            LauncherPatch.Host = this;
             foreach (var entry in Plugin.TaskSizes)
                 tasks.Rewards[entry.Key] = entry.Value.Value;
         }
@@ -158,6 +168,56 @@ namespace NOStrategicOverlay
             return side.Air.Deploy(hq, Time.timeSinceLevelLoad);
         }
 
+        /// <summary>The game's turn to release vehicles. True if the game is not to do it itself.</summary>
+        public bool DeployVehicles(FactionHQ hq)
+        {
+            Side side = null;
+            if (!GameReader.IsHost || !MissionManager.IsRunning || hq == null)
+                return false;
+            var now = Time.timeSinceLevelLoad;
+            // A commander that has stopped planning no longer runs the side.
+            var commanded = Plugin.AdvisorEnabled.Value && Plugin.Reinforcements.Value && running
+                && hq.faction != null && sides.TryGetValue(hq.faction.factionName, out side) && side.Hq == hq
+                && side.Plan != null && now - side.Reinforce.PlannedAt <= 3f * Plugin.AdvisorTickSeconds.Value;
+            // While the experiment holds releases back nobody makes any.
+            if (OrderExperiment.HoldingReleases)
+                return commanded;
+            if (commanded)
+                side.Reinforce.Release(hq, side.Commander, side.Plan.Demand, now);
+            else
+                Purchases.Deliver(hq);
+            return commanded;
+        }
+
+        /// <summary>
+        /// The missiles a fire control may send, by target: empty to hold fire. Null to leave it to the game.
+        /// </summary>
+        public Dictionary<PersistentID, int> LaunchTargets(FactionHQ hq, FireControl control)
+        {
+            var side = Launching(hq);
+            return side == null ? null : side.Launch.Orders(hq, control, side.Commander.Launchers, side.Plan);
+        }
+
+        /// <summary>The same as last asked, for the salvo being made of it.</summary>
+        public Dictionary<PersistentID, int> LaunchSalvo(FireControl control)
+        {
+            var unit = LauncherPatch.UnitOf(control);
+            var side = unit == null || OrderExperiment.Holds(unit) ? null : Launching(unit.NetworkHQ);
+            return side == null ? null : side.Launch.Last(control);
+        }
+
+        /// <summary>The side whose commander chooses what its missiles are for, or null.</summary>
+        private Side Launching(FactionHQ hq)
+        {
+            Side side;
+            return Plugin.AdvisorEnabled.Value && Plugin.Launchers.Value && running && GameReader.IsHost
+                && MissionManager.IsRunning && hq != null && hq.faction != null
+                && sides.TryGetValue(hq.faction.factionName, out side) && side.Hq == hq && side.Plan != null
+                // A commander that has stopped planning no longer runs the side.
+                && Time.timeSinceLevelLoad - side.Reinforce.PlannedAt <= 3f * Plugin.AdvisorTickSeconds.Value
+                ? side : null;
+        }
+
         /// <summary>Call every frame.</summary>
         public void Update()
         {
@@ -182,6 +242,7 @@ namespace NOStrategicOverlay
                 StepRoads();
                 StepOrders(now);
                 StepAircraft(now);
+                StepShips();
                 StepTacview(now);
                 if (now >= nextWatch)
                 {
@@ -213,6 +274,51 @@ namespace NOStrategicOverlay
         private static bool Directing
         {
             get { return Plugin.AdvisorEnabled.Value && Plugin.DirectAircraft.Value && AirCommand.Possible(); }
+        }
+
+        private static bool Sailing
+        {
+            get { return Plugin.Ships.Value && FleetRunner.Possible(); }
+        }
+
+        /// <summary>Ships are looked after and planned for a little every frame, the sides in turn.</summary>
+        private void StepShips()
+        {
+            // Every side, not only those of this tick: with none read, ships under order are still let go.
+            var turn = sides.Count == 0 ? -1 : shipTurn++ % sides.Count;
+            var i = -1;
+            foreach (var side in sides.Values)
+            {
+                i++;
+                try
+                {
+                    if (!Sailing)
+                        side.Ships.ReleaseAll("ships are off");
+                    // A commander that has stopped planning no longer runs the side.
+                    else if (side.Plan == null
+                        || Time.timeSinceLevelLoad - side.Reinforce.PlannedAt > 3f * Plugin.AdvisorTickSeconds.Value)
+                        side.Ships.ReleaseAll("no plan");
+                    else if (i == turn)
+                        side.Ships.Work();
+                }
+                catch (Exception e)
+                {
+                    LogOnce("ships " + side.Name, e);
+                    ReleaseShips(side, "an error");
+                }
+            }
+        }
+
+        private void ReleaseShips(Side side, string why)
+        {
+            try
+            {
+                side.Ships.ReleaseAll(why);
+            }
+            catch (Exception e)
+            {
+                LogOnce("release ships", e);
+            }
         }
 
         /// <summary>What the commander is told about aircraft and nuclear weapons.</summary>
@@ -309,6 +415,7 @@ namespace NOStrategicOverlay
                 {
                     LogOnce("release", e);
                 }
+                ReleaseShips(side, why);
             }
         }
 
@@ -600,6 +707,7 @@ namespace NOStrategicOverlay
             {
                 side.Orders.ReleaseAll("the side is gone");
                 side.Air.Cancel();
+                ReleaseShips(side, "the side is gone");
                 return;
             }
             switch (work.Step)
@@ -653,7 +761,10 @@ namespace NOStrategicOverlay
                         // A new board must not look like an earlier one a client still holds.
                         Board = new TaskBoard(tasks, seeds.Next(1, 1 << 30)),
                         Judge = new TaskJudge(judging),
-                        Orders = new GroundOrderRunner(name)
+                        Orders = new GroundOrderRunner(name),
+                        Reinforce = new ReinforcementRunner(name),
+                        Launch = new LauncherRunner(name),
+                        Ships = new FleetRunner(name)
                     };
                     sides.Add(name, side);
                     Plugin.Log.LogInfo(Tag + "commander for " + name + ", seed " + seed
@@ -668,6 +779,7 @@ namespace NOStrategicOverlay
             {
                 side.Orders.ReleaseAll("the side is gone");
                 side.Air.Cancel();
+                ReleaseShips(side, "the side is gone");
             }
             schedule.SetSides(ticking.Count);
         }
@@ -703,6 +815,7 @@ namespace NOStrategicOverlay
                 // Orders from an old plan are not left standing.
                 side.Orders.ReleaseAll("no plan");
                 side.Air.Cancel();
+                ReleaseShips(side, "no plan");
                 return;
             }
             var input = new PlannerInput
@@ -719,9 +832,13 @@ namespace NOStrategicOverlay
                 Distances = RoadDistances.Current,
                 Intel = intel,
                 Needs = side.Needs,
+                Supply = Plugin.Supply.Value,
+                EnemyAircraft = side.Reading.Aircraft,
                 Waiting = Ordering ? side.Orders.Waiting() : new Dictionary<string, string>()
             };
             ReadAir(side, input);
+            if (Plugin.Reinforcements.Value)
+                Run("trucks " + side.Name, () => input.TruckNeed = AdvisorReader.TruckNeed(side.Hq));
             Plan plan;
             try
             {
@@ -733,6 +850,7 @@ namespace NOStrategicOverlay
             {
                 side.Orders.ReleaseAll("an error");
                 side.Air.Cancel();
+                ReleaseShips(side, "an error");
                 throw;
             }
             // What the missions are to hit is found by id.
@@ -741,9 +859,36 @@ namespace NOStrategicOverlay
             // Two plans missed and the game has its aircraft back.
             side.Air.Take(plan.Air, input.Air, Time.timeSinceLevelLoad, 2f * Plugin.AdvisorTickSeconds.Value);
             side.Plan = plan;
+            side.Reinforce.PlannedAt = Time.timeSinceLevelLoad;
+            if (Plugin.Reinforcements.Value && Plugin.BuyConvoys.Value && !OrderExperiment.HoldingReleases)
+                Run("convoys " + side.Name, () => side.Reinforce.Buy(
+                    side.Hq, side.Commander, plan.Demand, Time.timeSinceLevelLoad));
+            if (Sailing)
+            {
+                Run("ships " + side.Name, () =>
+                {
+                    try
+                    {
+                        side.Ships.Take(side.Hq, plan, side.Commander.Fleet);
+                    }
+                    catch
+                    {
+                        // Back to the game rather than left on old orders.
+                        side.Ships.ReleaseAll("an error");
+                        throw;
+                    }
+                });
+            }
             tacview.Planned(side.Name, plan, id => NameOf(id, null));
             UpdateTasks(side, plan);
             Version++;
+
+            var supplies = string.Join(", ", plan.Supply.ToArray());
+            if (supplies != side.Supplies)
+            {
+                side.Supplies = supplies;
+                Plugin.Log.LogInfo("[supply] " + side.Name + ": " + (supplies.Length == 0 ? "nothing" : supplies));
+            }
 
             var signature = PlanLog.Signature(plan);
             if (signature == side.Signature)

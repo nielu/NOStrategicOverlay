@@ -330,7 +330,7 @@ namespace NOStrategicOverlay.Core.Tests
                 Units = own, Busy = new HashSet<string>(Units.Where(u => u.Holding).Select(u => u.Id)),
                 Geography = side.Geography, Distances = new Straight(), Intel = intel,
                 Waiting = GameOrders ? side.Orders.Waiting(Reader(side)) : new Dictionary<string, string>(),
-                Air = AirPower ? Force(side) : null, NuclearAllowed = AirPower, Warheads = AirPower ? 2 : 0
+                Supply = true, Air = AirPower ? Force(side) : null, NuclearAllowed = AirPower, Warheads = AirPower ? 2 : 0
             });
             side.Plans.Add(side.Plan);
         }

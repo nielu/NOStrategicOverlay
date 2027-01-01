@@ -22,6 +22,8 @@ namespace NOStrategicOverlay.Core.Tests
         public readonly List<Goal> EnemyGoals = new List<Goal>();
         public readonly List<SupportNeed> Needs = new List<SupportNeed>();
         public readonly HashSet<string> Busy = new HashSet<string>();
+        public readonly List<MapPoint> EnemyAircraft = new List<MapPoint>();
+        public MapPoint? TruckNeed;
         public readonly SideMemory Memory = new SideMemory();
         public readonly Dictionary<string, string> Waiting = new Dictionary<string, string>();
         public readonly PlannerOptions Options = new PlannerOptions();
@@ -30,6 +32,8 @@ namespace NOStrategicOverlay.Core.Tests
         public AirForce Air;
         public bool NuclearAllowed;
         public int Warheads;
+        public bool Supply;
+        public PersonalityKind Personality = PersonalityKind.Balanced;
 
         public MissionSite Site(string id, string owner, float x, float z = 0f, SiteKind kind = SiteKind.Airbase)
         {
@@ -106,7 +110,7 @@ namespace NOStrategicOverlay.Core.Tests
         public Plan Tick(float now = 0f)
         {
             if (commander == null)
-                commander = new Commander(Options, new StanceOptions(), Seed);
+                commander = new Commander(Options, new StanceOptions(), Seed, Personality);
             var intel = new IntelOptions();
             Memory.Update(
                 now, new SideReading { Contacts = Contacts.ToList(), Units = Units.ToList() }, Sites, intel);
@@ -114,7 +118,8 @@ namespace NOStrategicOverlay.Core.Tests
             {
                 Faction = "Blue", Now = now, Goals = Goals, EnemyGoals = EnemyGoals, Sites = Sites,
                 Memory = Memory, Units = Units, Busy = Busy, Needs = Needs, Intel = intel, Waiting = Waiting,
-                Air = Air, NuclearAllowed = NuclearAllowed, Warheads = Warheads,
+                Air = Air, NuclearAllowed = NuclearAllowed, Warheads = Warheads, Supply = Supply,
+                EnemyAircraft = EnemyAircraft, TruckNeed = TruckNeed,
                 Geography = Geography.Build(
                     "Blue", Units, Memory.Contacts, Sites, now, intel, new GeographyOptions()),
                 Distances = new Straight()

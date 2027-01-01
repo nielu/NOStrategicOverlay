@@ -45,6 +45,15 @@ namespace NOStrategicOverlay.Core
         /// <summary>Where a nuclear target was mostly destroyed, and when.</summary>
         private readonly List<KeyValuePair<MapPoint, float>> struck = new List<KeyValuePair<MapPoint, float>>();
 
+        /// <summary>Since when each kind of support has been waited for.</summary>
+        private readonly Dictionary<AirMissionKind, float> waiting = new Dictionary<AirMissionKind, float>();
+
+        /// <summary>Every support aircraft seen: when first, and what it carried.</summary>
+        private readonly Dictionary<string, KeyValuePair<float, AirCapability>> carriers =
+            new Dictionary<string, KeyValuePair<float, AirCapability>>(StringComparer.Ordinal);
+        /// <summary>Those up too long, which count for nothing.</summary>
+        private readonly HashSet<string> lingering = new HashSet<string>(StringComparer.Ordinal);
+
         public AirPlanner(Random random)
         {
             this.random = random;
@@ -135,6 +144,96 @@ namespace NOStrategicOverlay.Core
             var recon = plan.Operations.FirstOrDefault(o => o.Kind == OperationKind.Recon);
             if (recon != null)
                 add(AirMissionKind.Recon, recon.TargetId, recon.Position, 1, null);
+            // Behind the first combat mission, which so has the only free place, and before the rest, which
+            // would otherwise take every one there is.
+            air.Missions.InsertRange(Math.Min(1, air.Missions.Count), Support(situation));
+        }
+
+        /// <summary>
+        /// Supply and repair runs for what has been waiting. A need gets no more of them within the cooldown
+        /// than the side may have at once; those already up count, and keep their mission first. A small air
+        /// force has one at most, and combat always keeps a place.
+        /// </summary>
+        private List<AirMission> Support(Situation situation)
+        {
+            var found = new List<AirMission>();
+            var force = situation.Input.Air;
+            lingering.Clear();
+            if (!situation.Input.Supply || force == null)
+            {
+                waiting.Clear();
+                return found;
+            }
+            var options = situation.Options;
+            var now = situation.Input.Now;
+            var carrying = force.Flying.Where(u => u.Id != null && AirChooser.Carries(u.Can)).ToList();
+            foreach (var unit in carrying.Where(u => !u.Coming))
+            {
+                KeyValuePair<float, AirCapability> seen;
+                if (!carriers.TryGetValue(unit.Id, out seen))
+                    carriers.Add(unit.Id, new KeyValuePair<float, AirCapability>(now, unit.Can));
+                else if (now - seen.Key >= options.SupportCooldown)
+                    lingering.Add(unit.Id);
+            }
+            var live = carrying.Where(u => !u.Spent && !lingering.Contains(u.Id)).ToList();
+            var flights = force.Limit <= 1 ? 0
+                : force.Limit < options.SupportManyFrom ? Math.Min(1, options.SupportFlights)
+                : options.SupportFlights;
+
+            var due = new List<KeyValuePair<AirMission, int>>();
+            Action<AirMissionKind, MapPoint?> look = (kind, at) =>
+            {
+                if (!at.HasValue || !Sane.Point(at.Value))
+                {
+                    waiting.Remove(kind);
+                    return;
+                }
+                float since;
+                if (!waiting.TryGetValue(kind, out since))
+                    waiting[kind] = since = now;
+                if (now - since < options.SupportFlightDelay)
+                    return;
+                var up = live.Count(u => AirChooser.Serves(u.Can, kind));
+                var lately = carriers.Values.Count(
+                    c => now - c.Key < options.SupportCooldown && AirChooser.Serves(c.Value, kind))
+                    + live.Count(u => u.Coming && AirChooser.Serves(u.Can, kind));
+                // One that nothing can fly must not take the place of one that can be flown.
+                var can = force.Types.Any(
+                    t => t.Available > 0 && t.Loadouts.Any(l => AirChooser.Serves(l.Can, kind)));
+                var wanted = up + (can ? Math.Max(0, flights - lately) : 0);
+                if (wanted > 0)
+                    due.Add(new KeyValuePair<AirMission, int>(
+                        new AirMission { Kind = kind, TargetId = "waiting", Position = at.Value }, wanted));
+            };
+            look(AirMissionKind.Supply, force.Rearm);
+            look(AirMissionKind.NavalSupply, force.NavalRearm);
+            look(AirMissionKind.Repair, force.Repair);
+
+            var served = due.Select(d => d.Key.Kind).ToList();
+            var places = Math.Max(0, flights - live.Count(u => !served.Any(k => AirChooser.Serves(u.Can, k))));
+            // New ones only into places that leave one for combat.
+            var free = Math.Max(0, force.Limit - 1 - carrying.Count);
+            var ordered = due.OrderByDescending(d => live.Any(u => AirChooser.Serves(u.Can, d.Key.Kind))).ToList();
+            // One to each need before any gets its second.
+            for (var round = 1; round <= flights; round++)
+            {
+                foreach (var need in ordered)
+                {
+                    var mission = need.Key;
+                    if (mission.Wanted >= round || mission.Wanted >= need.Value || places <= 0)
+                        continue;
+                    if (mission.Wanted >= live.Count(u => AirChooser.Serves(u.Can, mission.Kind)))
+                    {
+                        if (free <= 0)
+                            continue;
+                        free--;
+                    }
+                    mission.Wanted++;
+                    places--;
+                }
+            }
+            found.AddRange(ordered.Select(d => d.Key).Where(m => m.Wanted > 0));
+            return found;
         }
 
         /// <summary>
@@ -186,7 +285,8 @@ namespace NOStrategicOverlay.Core
             var force = situation.Input.Air;
             var flying = force.Flying.Where(u => u.Id != null).GroupBy(u => u.Id).Select(same => same.First())
                 .OrderBy(u => u.Id, StringComparer.Ordinal).ToList();
-            var free = flying.Where(u => !u.Spent && (u.Can & AirCapability.Nuclear) == 0).ToList();
+            var free = flying
+                .Where(u => !u.Spent && (u.Can & AirCapability.Nuclear) == 0 && !lingering.Contains(u.Id)).ToList();
             // Those already on a mission first, then new ones to what they were put up for, as far as there
             // is room.
             Func<AirUnit, string> on = u =>

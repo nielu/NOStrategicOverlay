@@ -136,6 +136,11 @@ namespace NOStrategicOverlay.Core
     {
         public string Id;
         public MapPoint To;
+        /// <summary>
+        /// Why it is wanted there: the operation's key, "Garrison:" and the base, or "home" for one the plan
+        /// has no use for. Null where Want says where.
+        /// </summary>
+        public string Why;
     }
 
     public enum ReleaseReason { Gone, Taken, Stuck, Overridden, NoDestination }
@@ -161,6 +166,8 @@ namespace NOStrategicOverlay.Core
             public int Slot = -1;
             /// <summary>The attack it is to gather for there.</summary>
             public string Gathering;
+            /// <summary>See OrderRequest.Why.</summary>
+            public string Why;
             /// <summary>Where it is to be ordered: the point, or its place by it.</summary>
             public MapPoint? Wanted;
             public bool Held;
@@ -222,6 +229,7 @@ namespace NOStrategicOverlay.Core
             /// <summary>A base's, when that is where they wait.</summary>
             public Park Park;
             public string Gathering;
+            public string Why;
         }
 
         /// <summary>
@@ -240,6 +248,7 @@ namespace NOStrategicOverlay.Core
                     aim = new Aim { Point = operation.Assembly.Value, Spread = true, Gathering = operation.Key };
                 else if (operation.Kind == OperationKind.Defend && parks.TryGetValue(operation.TargetId, out park))
                     aim = At(park);
+                aim.Why = operation.Key;
                 foreach (var unit in operation.Units)
                     aims[unit] = aim;
             }
@@ -248,8 +257,10 @@ namespace NOStrategicOverlay.Core
                 Park park;
                 if (!parks.TryGetValue(garrison.Key, out park))
                     continue;
+                var aim = At(park);
+                aim.Why = "Garrison:" + garrison.Key;
                 foreach (var unit in garrison.Value)
-                    aims[unit] = At(park);
+                    aims[unit] = aim;
             }
 
             foreach (var id in entries.Keys.Where(id => !aims.ContainsKey(id)).ToList())
@@ -270,7 +281,9 @@ namespace NOStrategicOverlay.Core
                 }
                 if (home != null)
                 {
-                    aims[id] = At(home);
+                    var aim = At(home);
+                    aim.Why = "home";
+                    aims[id] = aim;
                 }
                 else
                 {
@@ -292,6 +305,7 @@ namespace NOStrategicOverlay.Core
                     entry.Slot = -1;
                 entry.Centre = pair.Value.Point;
                 entry.Gathering = pair.Value.Gathering;
+                entry.Why = pair.Value.Why;
             }
             foreach (var pair in aims.Where(a => a.Value.Spread))
             {
@@ -313,6 +327,28 @@ namespace NOStrategicOverlay.Core
                 entry.Wanted = entry.Slot < 0 ? pair.Value.Point
                     : pair.Value.Park != null ? Parking.Place(pair.Value.Park, entry.Slot)
                     : Parking.Slot(pair.Value.Point, entry.Slot);
+            }
+        }
+
+        /// <summary>
+        /// As Update, for units that each have a point of their own to be at, as warships do. A held one that
+        /// is not listed is released at the next Check.
+        /// </summary>
+        public void Want(IReadOnlyDictionary<string, MapPoint> points)
+        {
+            foreach (var id in entries.Keys.Where(id => !points.ContainsKey(id)).ToList())
+            {
+                if (entries[id].Held)
+                    entries[id].Wanted = null;
+                else
+                    entries.Remove(id);
+            }
+            foreach (var point in points)
+            {
+                Entry entry;
+                if (!entries.TryGetValue(point.Key, out entry))
+                    entries.Add(point.Key, entry = new Entry());
+                entry.Centre = entry.Wanted = point.Value;
             }
         }
 
@@ -428,7 +464,7 @@ namespace NOStrategicOverlay.Core
                 id = pair.Key;
                 best = entry;
             }
-            return best == null ? null : new OrderRequest { Id = id, To = best.Wanted.Value };
+            return best == null ? null : new OrderRequest { Id = id, To = best.Wanted.Value, Why = best.Why };
         }
 
         /// <summary>The game took the order.</summary>
@@ -454,6 +490,21 @@ namespace NOStrategicOverlay.Core
             entry.Tried = now;
             entry.Replaced = false;
             entry.Distance = Distance(state.Position, ordered);
+        }
+
+        /// <summary>
+        /// A unit that goes by way of turning points has reached one: from here the next is what it is to get
+        /// nearer to, or to arrive at.
+        /// </summary>
+        public void Leg(string id, float now, MapPoint next, UnitState state)
+        {
+            Entry entry;
+            if (!entries.TryGetValue(id, out entry) || !entry.Held)
+                return;
+            entry.Ordered = next;
+            entry.ProgressAt = now;
+            entry.Mark = state.Position;
+            entry.Distance = Distance(state.Position, next);
         }
 
         /// <summary>The game did not take the order, as on a bridge.</summary>

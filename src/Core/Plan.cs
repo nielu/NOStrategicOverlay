@@ -85,6 +85,8 @@ namespace NOStrategicOverlay.Core
         public string Reason;
         /// <summary>This tick is the one it was given up in.</summary>
         public bool GivenUp;
+        /// <summary>An attack that does not go for want of free vehicles.</summary>
+        public bool TooFew;
 
         public override string ToString()
         {
@@ -118,6 +120,10 @@ namespace NOStrategicOverlay.Core
         public Dictionary<string, List<string>> Garrisons = new Dictionary<string, List<string>>();
         public List<string> Reserve = new List<string>();
         public AirPlan Air = new AirPlan();
+        /// <summary>What was decided about supplies, for the log.</summary>
+        public List<string> Supply = new List<string>();
+        /// <summary>What the side is short of, for what leaves the depots and for convoys.</summary>
+        public Demand Demand = new Demand();
     }
 
     /// <summary>Something of ours that needs ammunition or repair, as the logistics list has it.</summary>
@@ -157,6 +163,14 @@ namespace NOStrategicOverlay.Core
         public IDistanceProvider Distances;
         public IntelOptions Intel = new IntelOptions();
         public List<SupportNeed> Needs = new List<SupportNeed>();
+        /// <summary>
+        /// The commander attacks enemy supplies, defends its own and flies supply and repair aircraft.
+        /// </summary>
+        public bool Supply;
+        /// <summary>Where enemy aircraft have lately been seen.</summary>
+        public List<MapPoint> EnemyAircraft = new List<MapPoint>();
+        /// <summary>A ground unit that waits for ammunition while no truck of ours is free, or null.</summary>
+        public MapPoint? TruckNeed;
         /// <summary>Null if the commander does not direct aircraft.</summary>
         public AirForce Air;
         /// <summary>The mission's escalation level allows a nuclear weapon.</summary>
@@ -226,6 +240,22 @@ namespace NOStrategicOverlay.Core
         public float ConvoySpread = 1500f;
         public float SupportValue = 0.1f;
         public int MaxSupport = 2;
+        /// <summary>An enemy depot, dump or supply truck; a factory is worth at least this too.</summary>
+        public float SupplyValue = 0.1f;
+        /// <summary>A supply node is attacked even while a base no goal names could be taken.</summary>
+        public bool RaidsBeforeBases;
+        /// <summary>Our own depot, dump or factory under threat.</summary>
+        public float DefendSupplyValue = 0.1f;
+        /// <summary>Supply and repair aircraft up at once.</summary>
+        public int SupportFlights = 1;
+        /// <summary>This long waiting before an aircraft is put up for it.</summary>
+        public float SupportFlightDelay = 90f;
+        /// <summary>
+        /// After one has gone up for a need the next waits this long, and one up longer no longer counts.
+        /// </summary>
+        public float SupportCooldown = 600f;
+        /// <summary>A side with a smaller AI aircraft limit than this has one support aircraft at most.</summary>
+        public int SupportManyFrom = 5;
         /// <summary>Rearm and repair jobs go to the top of the task list, under the defences.</summary>
         public bool SupportFirst;
         public float GatherRadius = 1500f;
@@ -250,6 +280,64 @@ namespace NOStrategicOverlay.Core
         public int CapAircraft = 2;
         public int StrikeAircraft = 2;
         public int DeadAircraft = 2;
+        /// <summary>This long at most with vehicles to spare in stock before they leave the depots.</summary>
+        public float ReleaseHold = 120f;
+        /// <summary>With this many to spare they leave at once.</summary>
+        public int ReleaseSurplus = 8;
+        /// <summary>The share of the starting funds that buying convoys leaves alone.</summary>
+        public float ConvoyFloor = 0.5f;
+        /// <summary>At least this long from one convoy bought to the next.</summary>
+        public float ConvoyInterval = 300f;
+        /// <summary>This long waiting for a truck before trucks are bought.</summary>
+        public float ConvoyTruckDelay = 90f;
+        /// <summary>Armour is bought for an attack before it is short of vehicles.</summary>
+        public bool ConvoyEarly;
+        /// <summary>The kinds of convoy it buys, the favourite first.</summary>
+        public ConvoyKind[] ConvoyOrder =
+            { ConvoyKind.AirDefence, ConvoyKind.Armour, ConvoyKind.Logistics, ConvoyKind.Mechanised };
+        /// <summary>Enemy aircraft this close to an own place are a threat to it.</summary>
+        public float AirWatch = 15000f;
+
+        /// <summary>Whether long-range missiles are ever massed to get through air defences.</summary>
+        public bool Saturate = true;
+        /// <summary>Missiles sent for each one the defences over a target can take.</summary>
+        public float SaturationMargin = 1.5f;
+        /// <summary>Seconds an order to fire stands, for every launcher of it to make ready.</summary>
+        public float LaunchHold = 60f;
+        /// <summary>Seconds, at least, before a target is fired on again.</summary>
+        public float LaunchRetry = 180f;
+        /// <summary>Known vehicles this close (metres) that are worth a missile.</summary>
+        public int LaunchMass = 4;
+        public float LaunchMassRadius = 500f;
+        /// <summary>Buildings this close (metres) make a cluster worth a nuclear warhead.</summary>
+        public float LaunchClusterRadius = 2000f;
+        /// <summary>The least value of an air defence worth a ballistic missile.</summary>
+        public float LaunchMinValue = 5f;
+        /// <summary>
+        /// The most missiles sent on a defended target that is neither a building nor a ship; one that needs
+        /// more to get through is left.
+        /// </summary>
+        public int LaunchVehicleSalvo = 8;
+
+        /// <summary>
+        /// A warship stands this share of its weapons' reach from what it covers or supports, and no farther
+        /// than ShipStandoff (metres).
+        /// </summary>
+        public float ShipStandoffShare = 0.6f;
+        public float ShipStandoff = 15000f;
+        /// <summary>Over 1 keeps warships farther off both that and known enemies.</summary>
+        public float ShipCaution = 1f;
+        /// <summary>Kept beyond the reach of what a warship stays away from (metres).</summary>
+        public float ShipMargin = 1000f;
+        /// <summary>Longer reaches of enemy guns ashore and at sea are not stayed out of (metres).</summary>
+        public float ShipCoastReach = 10000f;
+        public float ShipSeaReach = 20000f;
+        /// <summary>Between two warships' stations (metres).</summary>
+        public float ShipSpacing = 600f;
+        /// <summary>A warship is not moved less far than this (metres): it turns too widely.</summary>
+        public float ShipLeg = 1500f;
+        /// <summary>Between the places a warship may turn at on a way round land (metres).</summary>
+        public float ShipGrid = 2000f;
 
         public PlannerOptions Copy()
         {

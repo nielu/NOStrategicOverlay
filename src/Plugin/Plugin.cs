@@ -33,6 +33,11 @@ namespace NOStrategicOverlay
         internal static ConfigEntry<float> AdvisorTickSeconds;
         internal static ConfigEntry<bool> GiveOrders;
         internal static ConfigEntry<bool> DirectAircraft;
+        internal static ConfigEntry<bool> Supply;
+        internal static ConfigEntry<bool> Reinforcements;
+        internal static ConfigEntry<bool> BuyConvoys;
+        internal static ConfigEntry<bool> Launchers;
+        internal static ConfigEntry<bool> Ships;
         internal static ConfigEntry<bool> CommanderTacview;
         internal static ConfigEntry<PersonalityChoice> BoscaliCommander;
         internal static ConfigEntry<PersonalityChoice> PrimevaCommander;
@@ -78,6 +83,20 @@ namespace NOStrategicOverlay
             DirectAircraft = Config.Bind("Commander", "DirectAircraft", true,
                 "Both sides' commanders choose which AI aircraft the game puts up, within the game's own limits, "
                     + "and send them on their missions");
+            Supply = Config.Bind("Commander", "Supply", true,
+                "Both sides' commanders attack enemy depots, ammunition dumps and supply trucks, defend their own "
+                    + "and put up supply and repair aircraft");
+            Reinforcements = Config.Bind("Commander", "Reinforcements", true,
+                "Both sides' commanders decide which spare vehicles leave the depots, when and where");
+            BuyConvoys = Config.Bind("Commander", "BuyConvoys", true,
+                "Both sides' commanders buy convoys with their side's funds when they need them; "
+                    + "needs Reinforcements");
+            Launchers = Config.Bind("Commander", "Launchers", true,
+                "Both sides' commanders choose what ballistic launchers and warships' missiles fire on, and hold "
+                    + "fire where air defences would stop them");
+            Ships = Config.Bind("Commander", "Ships", true,
+                "Both sides' commanders move their idle warships to cover threatened places and support attacks, "
+                    + "from water within reach of their guns");
             CommanderTacview = Config.Bind("Commander", "Tacview", true,
                 "Write what the commanders intend into the game's Tacview recording, when you are the host");
             const string Leans = "'s commander, also set in the mission setup; Random draws one when the mission starts";
@@ -157,6 +176,36 @@ namespace NOStrategicOverlay
             catch (System.Exception e)
             {
                 Log.LogWarning("The game picks its own aircraft: " + e.Message);
+            }
+
+            // Without it no convoys are bought.
+            try
+            {
+                Purchases.Install(new Harmony(Guid));
+            }
+            catch (System.Exception e)
+            {
+                Log.LogWarning("No convoys are bought: " + e.Message);
+            }
+
+            // Without it the game releases vehicles from the depots itself.
+            try
+            {
+                ReinforcementPatch.Install(new Harmony(Guid));
+            }
+            catch (System.Exception e)
+            {
+                Log.LogWarning("The game releases vehicles itself: " + e.Message);
+            }
+
+            // Without it launchers and warships fire as the game likes.
+            try
+            {
+                LauncherPatch.Install(new Harmony(Guid));
+            }
+            catch (System.Exception e)
+            {
+                Log.LogWarning("Launchers fire as the game likes: " + e.Message);
             }
 
             // Without it they go where the game sends them.
